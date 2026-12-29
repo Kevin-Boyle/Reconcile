@@ -1,14 +1,20 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { approve, askAgent, reject } from "@/app/app/actions";
+import { approve, askAgent, match, reject } from "@/app/app/actions";
 import type { IsoDate } from "@/core/dates";
 import type { OpenInvoice } from "@/core/ledger";
-import type { Cents } from "@/core/money";
-import { type MatchChoice, MatchReview } from "../match-review";
-import { Button, Panel, PanelTitle } from "../ui";
+import { formatCents } from "@/core/money";
+import {
+  type MatchChoice,
+  type MatchedPayment,
+  MatchPreview,
+  MatchReview,
+  runChecks,
+} from "../match-review";
+import { Button, Panel, PanelTitle, RecordId } from "../ui";
 
-function Problem({ text }: { text: string | null }) {
+export function Problem({ text }: { text: string | null }) {
   if (!text) return null;
   return (
     <p role="alert" className="rounded-md bg-warn-soft px-3 py-2 text-warn">
@@ -20,7 +26,7 @@ function Problem({ text }: { text: string | null }) {
 /** Shows a waiting proposal and sends the decision to the server. */
 export function LiveReview(props: {
   proposalId: string;
-  payment: { reference: string; amount: Cents };
+  payment: MatchedPayment;
   today: IsoDate;
   open: OpenInvoice[];
   choices: MatchChoice[];
@@ -58,15 +64,24 @@ export function LiveReview(props: {
 }
 
 /** Asks the agent for a proposal. */
-export function AskAgent({ paymentId, last }: { paymentId: string; last: string | null }) {
+export function AskAgent({
+  paymentId,
+  why,
+  last,
+}: {
+  paymentId: string;
+  /** Why the rules did not match the payment. */
+  why: string;
+  last: string | null;
+}) {
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, start] = useTransition();
   return (
     <Panel className="flex flex-col items-start gap-4 p-5 sm:px-6">
       <PanelTitle>No proposal yet</PanelTitle>
       <p>
-        More than one answer is possible, so the rules stopped. The agent can read this customer’s
-        earlier payments and propose a match. It cannot post anything.
+        {why} The agent can read this customer’s earlier payments and propose a match. It cannot
+        post anything.
       </p>
       {last && <p className="text-muted">{last}</p>}
       <Problem text={problem} />
@@ -82,6 +97,70 @@ export function AskAgent({ paymentId, last }: { paymentId: string; last: string 
       >
         {busy ? "The agent is working" : "Ask the agent"}
       </Button>
+    </Panel>
+  );
+}
+
+/** Lets a person choose the invoices without the agent. */
+export function HandMatch(props: {
+  payment: MatchedPayment;
+  today: IsoDate;
+  open: OpenInvoice[];
+  canDecide: boolean;
+}) {
+  const { open, payment } = props;
+  const [invoices, setInvoices] = useState<string[]>([]);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, start] = useTransition();
+  const passes = runChecks(payment, invoices, open).every((check) => check.passed);
+  return (
+    <Panel className="flex flex-col items-start gap-4 p-5 sm:px-6">
+      <PanelTitle note="Select the invoices that this payment covers.">
+        Match it yourself
+      </PanelTitle>
+      <fieldset className="w-full divide-y divide-line border-line border-y">
+        <legend className="sr-only">Open invoices</legend>
+        {open.map(({ number, balance }) => (
+          <label key={number} className="flex min-h-11 cursor-pointer items-center gap-3">
+            <input
+              type="checkbox"
+              className="size-4 accent-accent"
+              checked={invoices.includes(number)}
+              onChange={(event) =>
+                setInvoices(
+                  event.target.checked
+                    ? [...invoices, number]
+                    : invoices.filter((other) => other !== number),
+                )
+              }
+            />
+            <RecordId>{number}</RecordId>
+            <span className="ml-auto tabular-nums">{formatCents(balance)}</span>
+          </label>
+        ))}
+      </fieldset>
+      {invoices.length > 0 && (
+        <div className="flex w-full flex-col gap-4">
+          <MatchPreview {...{ payment, open, invoices }} today={props.today} withChecks />
+        </div>
+      )}
+      <Problem text={problem} />
+      <Button
+        disabled={busy || !passes || !props.canDecide}
+        onClick={() =>
+          start(async () => {
+            const result = await match({ paymentId: payment.reference, invoices });
+            setProblem(result.ok ? null : result.reason);
+          })
+        }
+      >
+        Post this match
+      </Button>
+      {!props.canDecide && (
+        <p className="text-[13px] text-soft">
+          Only a billing specialist can do this. Change your role in the bar at the top.
+        </p>
+      )}
     </Panel>
   );
 }

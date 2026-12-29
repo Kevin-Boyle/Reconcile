@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import type { IsoDate } from "@/core/dates";
 import { applyPaymentEntry, credit, debit, type OpenInvoice } from "@/core/ledger";
-import { checkMatch } from "@/core/matching";
-import { type Cents, sum } from "@/core/money";
+import { bankFee, checkMatch, matchPayment } from "@/core/matching";
+import type { Cents } from "@/core/money";
 import type { Client, Db } from "./db";
 import { postEntry } from "./ledger";
 import type { Role } from "./roles";
@@ -112,16 +112,25 @@ export interface Actor {
   role: Role;
 }
 
+/**
+ * Lets one change to the books run at a time, until its transaction ends. Every
+ * change takes this lock first, so two changes can never wait for each other.
+ */
+export async function lockCompany(client: Client): Promise<void> {
+  await client.query("select pg_advisory_xact_lock(hashtext('company'))");
+}
+
 /** Records an invoice from a flat fee. The full billing run replaces this in a later phase. */
 export async function issueInvoice(
   client: Client,
   invoice: { number: string; customerId: number; issued: IsoDate; due: IsoDate; amount: Cents },
+  source = "seed",
 ): Promise<void> {
   await client.query(
     `insert into company.invoices
        (number, customer_id, issued, due, amount, source_system, source_id)
-     values ($1, $2, $3, $4, $5, 'seed', $1)`,
-    [invoice.number, invoice.customerId, invoice.issued, invoice.due, invoice.amount],
+     values ($1, $2, $3, $4, $5, $6, $1)`,
+    [invoice.number, invoice.customerId, invoice.issued, invoice.due, invoice.amount, source],
   );
   await postEntry(
     client,
@@ -168,35 +177,101 @@ export async function applyPayment(
   input: { payment: PaymentRecord; invoices: readonly OpenInvoice[]; date: IsoDate },
 ): Promise<{ id: number; number: string }> {
   const { payment, invoices, date } = input;
+  const fee = bankFee({ amount: payment.unapplied, memo: payment.memo }, invoices);
   const applications = invoices.map((i) => ({ invoice: i.number, amount: i.balance }));
-  if (sum(applications.map((a) => a.amount)) !== payment.unapplied) {
+  const entryToPost = applyPaymentEntry(date, payment.id, applications, fee);
+  if (entryToPost.lines[0]?.debit !== payment.unapplied) {
     throw new Error("The invoices do not add up to the payment.");
   }
-  const entry = await postEntry(client, applyPaymentEntry(date, payment.id, applications), {
-    type: "payment",
-    id: payment.id,
-  });
+  const entry = await postEntry(client, entryToPost, { type: "payment", id: payment.id });
   for (const { invoice, amount } of applications) {
+    // There is a fee only when there is one invoice.
     await client.query(
-      `insert into company.applications (payment_id, invoice_number, amount, entry_id)
-       values ($1, $2, $3, $4)`,
-      [payment.id, invoice, amount, entry.id],
+      `insert into company.applications (payment_id, invoice_number, amount, fee, entry_id)
+       values ($1, $2, $3, $4, $5)`,
+      [payment.id, invoice, amount - fee, fee, entry.id],
     );
   }
   return entry;
+}
+
+/** Applies a payment if the rules find one answer. Otherwise it stays in the queue. */
+export async function applyByRules(client: Client, id: string, date: IsoDate): Promise<boolean> {
+  const payment = await getPayment(client, id);
+  if (!payment) throw new Error("The payment does not exist.");
+  const open = await getOpenInvoices(client, payment.customerId);
+  const match = matchPayment({ amount: payment.unapplied, memo: payment.memo }, open);
+  if (match.kind !== "applied") return false;
+  const invoices = open.filter((invoice) => match.invoices.includes(invoice.number));
+  await applyPayment(client, { payment, invoices, date });
+  return true;
 }
 
 export type DecisionResult = { ok: true; entryNumber?: string } | { ok: false; reason: string };
 
 const TAKEN = "Someone else decided this first. Load the page again to see the result.";
 
-/** Locks a proposal and its payment, so that two people cannot decide at the same time. */
-async function lockWaiting(client: Client, proposalId: string) {
+/** Gives a proposal that nobody has decided yet. */
+async function getWaiting(client: Client, proposalId: string) {
   const { rows } = await client.query(
-    "select * from company.proposals where id = $1 and status = 'waiting' for update",
+    "select * from company.proposals where id = $1 and status = 'waiting'",
     [proposalId],
   );
   return rows[0] ?? null;
+}
+
+/** Checks a set of invoices again and posts the match. */
+async function postMatch(
+  client: Client,
+  input: { payment: PaymentRecord; open: OpenInvoice[]; invoices: readonly string[] },
+): Promise<{ ok: true; entry: { id: number; number: string } } | { ok: false; reason: string }> {
+  const { payment, open, invoices } = input;
+  const today = await getToday(client);
+  const checks = checkMatch({
+    amount: payment.unapplied,
+    memo: payment.memo,
+    proposed: invoices,
+    open,
+    periodOpen: await isMonthOpen(client, today),
+  });
+  const failed = checks.find((check) => !check.passed);
+  if (failed) return { ok: false, reason: `A check failed: ${failed.label.toLowerCase()}.` };
+  const chosen = open.filter((invoice) => invoices.includes(invoice.number));
+  return {
+    ok: true,
+    entry: await applyPayment(client, { payment, invoices: chosen, date: today }),
+  };
+}
+
+/** Posts a match that a person made without a proposal. */
+export async function matchByHand(
+  client: Client,
+  input: { paymentId: string; invoices: readonly string[]; actor: Actor },
+): Promise<DecisionResult> {
+  const { actor, invoices, paymentId } = input;
+  if (actor.role !== "billing_specialist") {
+    return { ok: false, reason: "Only a billing specialist can match a payment." };
+  }
+  await lockCompany(client);
+  const payment = await getPayment(client, paymentId);
+  if (!payment || payment.unapplied === 0) return { ok: false, reason: TAKEN };
+  const waiting = await client.query(
+    "select 1 from company.proposals where payment_id = $1 and status = 'waiting'",
+    [paymentId],
+  );
+  if (waiting.rows.length > 0) {
+    return { ok: false, reason: "The agent has a proposal. Approve it or reject it first." };
+  }
+  const open = await getOpenInvoices(client, payment.customerId);
+  const posted = await postMatch(client, { payment, open, invoices });
+  if (!posted.ok) return posted;
+  await recordAudit(client, {
+    actor,
+    action: "matched a payment by hand",
+    subject: payment.id,
+    detail: { entry: posted.entry.number, invoices },
+  });
+  return { ok: true, entryNumber: posted.entry.number };
 }
 
 /**
@@ -212,7 +287,8 @@ export async function approveMatch(
   if (actor.role !== "billing_specialist") {
     return { ok: false, reason: "Only a billing specialist can approve a payment match." };
   }
-  const proposal = await lockWaiting(client, input.proposalId);
+  await lockCompany(client);
+  const proposal = await getWaiting(client, input.proposalId);
   if (!proposal) return { ok: false, reason: TAKEN };
 
   const same = (a: readonly string[], b: readonly string[]) =>
@@ -222,13 +298,6 @@ export async function approveMatch(
     return { ok: false, reason: "That set of invoices is not in the proposal." };
   }
 
-  // Every approval for a customer takes this lock first. It stops two payments
-  // from paying the same invoice.
-  await client.query(
-    `select 1 from company.customers c join company.payments p on p.customer_id = c.id
-     where p.id = $1 for update of c`,
-    [proposal.payment_id],
-  );
   const payment = await getPayment(client, proposal.payment_id);
   if (!payment) throw new Error("The payment does not exist.");
   const open = await getOpenInvoices(client, payment.customerId);
@@ -239,18 +308,9 @@ export async function approveMatch(
     };
   }
 
-  const today = await getToday(client);
-  const checks = checkMatch({
-    amount: payment.unapplied,
-    proposed: invoices,
-    open,
-    periodOpen: await isMonthOpen(client, today),
-  });
-  const failed = checks.find((check) => !check.passed);
-  if (failed) return { ok: false, reason: `A check failed: ${failed.label.toLowerCase()}.` };
-
-  const chosen = open.filter((invoice) => invoices.includes(invoice.number));
-  const entry = await applyPayment(client, { payment, invoices: chosen, date: today });
+  const posted = await postMatch(client, { payment, open, invoices });
+  if (!posted.ok) return posted;
+  const { entry } = posted;
   await client.query(
     "update company.proposals set status = 'approved', entry_id = $2 where id = $1",
     [proposal.id, entry.id],
@@ -276,7 +336,8 @@ export async function rejectMatch(
   if (input.actor.role !== "billing_specialist") {
     return { ok: false, reason: "Only a billing specialist can reject a payment match." };
   }
-  const proposal = await lockWaiting(client, input.proposalId);
+  await lockCompany(client);
+  const proposal = await getWaiting(client, input.proposalId);
   if (!proposal) return { ok: false, reason: TAKEN };
   await client.query("update company.proposals set status = 'rejected' where id = $1", [
     proposal.id,

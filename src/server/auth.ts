@@ -20,6 +20,8 @@ function createAuth() {
   return betterAuth({
     database: getPool(),
     emailAndPassword: { enabled: hasTestSignIn },
+    // The browser tests make several visitors in a few seconds.
+    ...(hasTestSignIn && { rateLimit: { enabled: false } }),
     socialProviders: hasGoogle
       ? {
           google: {

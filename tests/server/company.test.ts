@@ -29,25 +29,27 @@ const approve = (proposalId: string, invoices = OLDEST, actor = specialist) =>
 const booksPass = async () => (await checkBooks(getPool())).every((check) => check.passed);
 
 describe.skipIf(!process.env.DATABASE_URL)("the demo company", () => {
-  beforeEach(() => transaction(resetCompany));
+  beforeEach(() => transaction((client) => resetCompany(client, "2026-01-01")));
   afterAll(() => getPool().end());
 
-  it("starts with balanced books and one payment to match", async () => {
+  it("starts with balanced books and three payments to match", async () => {
     expect(await booksPass()).toBe(true);
     expect(await getQueue(getPool())).toMatchObject([
       { paymentId: PAYMENT, state: "needs a match", amount: alderFinch.payment.amount },
+      { state: "needs a match" },
+      { state: "needs a match" },
     ]);
   });
 
   it("is the same after each reset", async () => {
     const first = await listEntries(getPool(), { limit: 500 });
-    await transaction(resetCompany);
+    await transaction((client) => resetCompany(client, "2026-01-01"));
     expect(await listEntries(getPool(), { limit: 500 })).toEqual(first);
   });
 
   it("posts the approved match, and the books still agree", async () => {
     const result = await approve(await propose());
-    expect(result).toEqual({ ok: true, entryNumber: "JE-2024" });
+    expect(result).toEqual({ ok: true, entryNumber: expect.stringMatching(/^JE-\d+$/) });
     const [entry] = await listEntries(getPool());
     expect(entry?.lines.map((l) => [l.account, l.debit, l.credit, l.note])).toEqual([
       ["unapplied", 1_842_000, 0, PAYMENT],
@@ -55,7 +57,7 @@ describe.skipIf(!process.env.DATABASE_URL)("the demo company", () => {
       ["receivable", 0, 614_000, "INV-1051"],
       ["receivable", 0, 408_000, "INV-1058"],
     ]);
-    expect(await getQueue(getPool())).toEqual([]);
+    expect((await getQueue(getPool())).map((item) => item.paymentId)).not.toContain(PAYMENT);
     expect(await booksPass()).toBe(true);
     expect(await getActivity(getPool())).toMatchObject([
       { visitorNumber: 12, action: "approved a payment match" },
@@ -160,13 +162,14 @@ describe.skipIf(!process.env.DATABASE_URL)("the demo company", () => {
       description: "Test",
       lines: [debit("cash", 100), credit("deferred", 100)],
     };
+    const [last] = await listEntries(getPool(), { limit: 1 });
     const failed = transaction(async (client) => {
       await postEntry(client, entry, { type: "test", id: "1" });
       throw new Error("Stop");
     });
     await expect(failed).rejects.toThrow("Stop");
     const posted = await transaction((c) => postEntry(c, entry, { type: "test", id: "1" }));
-    expect(posted.number).toBe("JE-2024");
+    expect(posted.number).toBe(`JE-${Number(last?.number.slice(3)) + 1}`);
     expect(await booksPass()).toBe(true);
   });
 });

@@ -1,68 +1,110 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { addDays, addMonths, type IsoDate, monthStart } from "@/core/dates";
-import type { OpenInvoice } from "@/core/ledger";
-import { matchPayment } from "@/core/matching";
+import { addDays, type IsoDate } from "@/core/dates";
 import { alderFinch } from "@/demo/alder-finch";
-import { applyPayment, getOpenInvoices, getPayment, issueInvoice, receivePayment } from "./cash";
+import { demoCustomers } from "@/demo/customers";
+import { applyByRules, issueInvoice, lockCompany, receivePayment } from "./cash";
 import type { Client } from "./db";
+import { FIRST_INVOICE } from "./ledger";
+import { FIRST_DAY, prepareTrouble, recordChecks, runDay, sendPayment } from "./simulator";
 
-type Event = { date: IsoDate; run: () => Promise<void> };
+const HISTORY_STARTS: IsoDate = "2025-03-01";
 
 /**
- * Builds the demo company from nothing. It uses the same functions as the live
- * app, so the starting books balance for the same reason that later ones do.
+ * Builds the demo company from nothing. The history comes from the simulator
+ * and the same posting code as the live app, so the starting books balance for
+ * the same reason that later ones do.
  */
-export async function resetCompany(client: Client): Promise<void> {
+export async function resetCompany(
+  client: Client,
+  /** Tests use a later date, because less history is faster to build. */
+  historyStarts = HISTORY_STARTS,
+): Promise<void> {
+  await lockCompany(client);
   await client.query(await readFile(join(process.cwd(), "db/schema.sql"), "utf8"));
-  const { today } = alderFinch;
-  await client.query("insert into company.clock (today) values ($1)", [today]);
-  await client.query("insert into company.counters values ('entry', 2000)");
-  for (let month: IsoDate = "2026-01-01"; month <= monthStart(today); month = addMonths(month, 1)) {
-    await client.query("insert into company.periods values ($1, 'open')", [month]);
+  await client.query("insert into company.clock (today) values ($1)", [FIRST_DAY]);
+  await client.query(
+    "insert into company.counters values ('entry', 1000), ('invoice', $1), ('bank', 7000)",
+    [FIRST_INVOICE],
+  );
+  const customerId = await addCustomer(client, alderFinch.customer);
+  for (const customer of demoCustomers) {
+    await client.query(
+      `insert into company.simulated_customers
+         (customer_id, habit, monthly_fee, bill_day, terms, starts)
+       values ($1, $2, $3, $4, $5, $6)`,
+      [
+        await addCustomer(client, customer.name),
+        customer.habit,
+        customer.monthlyFee,
+        customer.billDay,
+        customer.terms,
+        customer.starts,
+      ],
+    );
   }
+
+  const tour = tourEvents(client, customerId);
+  for (let day = historyStarts; day <= FIRST_DAY; day = addDays(day, 1)) {
+    await runDay(client, day);
+    for (const run of tour.get(day) ?? []) await run();
+  }
+  // The queue also starts with a short payment and a duplicate.
+  for (const kind of ["short", "duplicate"] as const) {
+    const payment = await prepareTrouble(client, kind);
+    if (!payment) throw new Error(`No invoice fits the starting case: ${kind}.`);
+    await sendPayment(client, payment, FIRST_DAY);
+  }
+  // This customer pays its last invoice later, by number. If a visitor used
+  // that invoice for the tour payment, the transfer goes to the queue.
+  const last = alderFinch.openInvoices.at(-1);
+  if (last) {
+    await client.query(
+      `insert into company.planned_payments (customer_id, pay_on, amount, memo, invoices)
+       values ($1, $2, $3, $4, $5)`,
+      [customerId, addDays(last.due, 9), last.balance, `ACH ${last.number}`, [last.number]],
+    );
+  }
+  await recordChecks(client, FIRST_DAY);
+}
+
+async function addCustomer(client: Client, name: string): Promise<number> {
   const { rows } = await client.query(
     `insert into company.customers (name, source_system, source_id)
-     values ($1, 'seed', 'alder-finch') returning id`,
-    [alderFinch.customer],
+     values ($1, 'seed', $2) returning id`,
+    [name, name.toLowerCase().replaceAll(" ", "-")],
   );
-  const customerId = rows[0].id as number;
+  return rows[0].id;
+}
 
-  const issue = (invoice: OpenInvoice): Event => ({
-    date: invoice.issued,
-    run: () =>
-      issueInvoice(client, {
-        number: invoice.number,
-        customerId,
-        issued: invoice.issued,
-        due: invoice.due,
-        amount: invoice.balance,
-      }),
-  });
-  const receive = (id: string, date: IsoDate, amount: number, memo: string): Event => ({
-    date,
-    run: async () => {
-      await receivePayment(client, { id, customerId, received: date, amount, memo });
-      const payment = await getPayment(client, id);
-      const open = await getOpenInvoices(client, customerId);
-      if (!payment) throw new Error("The payment was not saved.");
-      const match = matchPayment(payment, open);
-      if (match.kind !== "applied") return;
-      const invoices = open.filter((invoice) => match.invoices.includes(invoice.number));
-      await applyPayment(client, { payment, invoices, date });
-    },
-  });
-
-  const events: Event[] = [
-    ...alderFinch.history.flatMap(({ paid, received, amount }, i) =>
-      paid.flatMap(({ invoice, due }) => [
-        issue({ number: invoice, issued: addDays(due, -30), due, balance: amount }),
-        receive(`BL-${5390 + i * 21}`, received, amount, `ACH ${invoice}`),
-      ]),
+/** Gives the invoices and payments of the tour customer, by day. */
+function tourEvents(client: Client, customerId: number): Map<IsoDate, (() => Promise<void>)[]> {
+  const events = new Map<IsoDate, (() => Promise<void>)[]>();
+  const add = (day: IsoDate, run: () => Promise<void>) =>
+    events.set(day, [...(events.get(day) ?? []), run]);
+  const receive = (id: string, received: IsoDate, amount: number, memo: string) =>
+    add(received, async () => {
+      await receivePayment(client, { id, customerId, received, amount, memo });
+      await applyByRules(client, id, received);
+    });
+  for (const invoice of [
+    ...alderFinch.history.flatMap(({ paid, amount }) =>
+      paid.map(({ invoice, due }) => ({
+        number: invoice,
+        issued: addDays(due, -30),
+        due,
+        balance: amount,
+      })),
     ),
-    ...alderFinch.openInvoices.map(issue),
-    receive(alderFinch.bankLine, today, alderFinch.payment.amount, alderFinch.payment.memo),
-  ];
-  events.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-  for (const event of events) await event.run();
+    ...alderFinch.openInvoices,
+  ]) {
+    add(invoice.issued, () =>
+      issueInvoice(client, { ...invoice, customerId, amount: invoice.balance }),
+    );
+  }
+  alderFinch.history.forEach(({ paid, received, amount }, i) => {
+    receive(`BL-${5390 + i * 21}`, received, amount, `ACH ${paid[0]?.invoice}`);
+  });
+  receive(alderFinch.bankLine, FIRST_DAY, alderFinch.payment.amount, alderFinch.payment.memo);
+  return events;
 }

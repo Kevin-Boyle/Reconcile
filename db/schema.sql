@@ -6,7 +6,10 @@ set local search_path to company;
 
 create table clock (
   only_row boolean primary key default true check (only_row),
-  today date not null
+  today date not null,
+  started_at timestamptz not null default now(),
+  moved_at timestamptz,
+  moved_by int
 );
 
 create table customers (
@@ -16,6 +19,16 @@ create table customers (
   source_system text not null,
   source_id text not null,
   unique (source_system, source_id)
+);
+
+-- How each invented customer behaves. The simulator reads this. The app does not.
+create table simulated_customers (
+  customer_id bigint primary key references customers,
+  habit text not null check (habit in ('early', 'on time', 'late', 'very late', 'in batches')),
+  monthly_fee bigint not null check (monthly_fee > 0),
+  bill_day int not null check (bill_day between 1 and 28),
+  terms int not null,
+  starts date not null
 );
 
 create table periods (
@@ -77,20 +90,49 @@ create table payments (
 create table applications (
   payment_id text not null references payments,
   invoice_number text not null references invoices,
+  -- What the payment covers, and the bank fee that was taken out on the way.
   amount bigint not null check (amount > 0),
+  fee bigint not null default 0 check (fee >= 0),
   entry_id bigint not null references entries,
   primary key (payment_id, invoice_number)
 );
 
+create index applications_by_invoice on applications (invoice_number);
+create index invoices_by_customer on invoices (customer_id);
+create index payments_by_customer on payments (customer_id);
+
+-- The sum is a subquery, so a filter on the customer reads only that customer's rows.
 create view invoice_balances as
-select i.*, i.amount - coalesce(sum(a.amount), 0)::bigint as balance
-from invoices i left join applications a on a.invoice_number = i.number
-group by i.number;
+select i.*, i.amount - (
+  select coalesce(sum(a.amount + a.fee), 0)::bigint from applications a
+  where a.invoice_number = i.number
+) as balance
+from invoices i;
 
 create view payment_balances as
-select p.*, p.amount - coalesce(sum(a.amount), 0)::bigint as unapplied
-from payments p left join applications a on a.payment_id = p.id
-group by p.id;
+select p.*, p.amount - (
+  select coalesce(sum(a.amount), 0)::bigint from applications a where a.payment_id = p.id
+) as unapplied
+from payments p;
+
+-- Payments that the simulator will send later. Each is planned when its invoice is issued.
+create table planned_payments (
+  id bigint generated always as identity primary key,
+  customer_id bigint not null references customers,
+  pay_on date not null,
+  amount bigint not null check (amount > 0),
+  memo text not null,
+  invoices text[] not null,
+  sent boolean not null default false
+);
+create index planned_by_date on planned_payments (pay_on) where not sent;
+
+-- The result of the checks on the books after each simulated day.
+create table day_checks (
+  day date primary key,
+  checks int not null,
+  failed text[] not null
+);
 
 create table agent_runs (
   id uuid primary key default gen_random_uuid(),

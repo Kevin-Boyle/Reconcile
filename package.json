@@ -20,7 +20,8 @@
     "db:migrate": "tsx --env-file-if-exists=.env scripts/database.ts migrate",
     "db:reset": "tsx --env-file-if-exists=.env scripts/database.ts reset",
     "eval:cash": "tsx --env-file-if-exists=.env scripts/eval-cash.ts",
-    "e2e:live": "playwright test --config playwright.live.config.ts"
+    "e2e:live": "playwright test --config playwright.live.config.ts",
+    "db:worker": "tsx --env-file-if-exists=.env scripts/database.ts worker"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

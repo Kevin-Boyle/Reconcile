@@ -23,8 +23,8 @@ export default async function QueuePage() {
         <Panel className="px-5 py-6 sm:px-6">
           <PanelTitle>All payments are matched</PanelTitle>
           <p className="mt-1 text-muted">
-            New work appears here after the demo company is reset. You can read the entries in the{" "}
-            <Link href="/app/ledger">ledger</Link>.
+            New work arrives when you move the clock in the{" "}
+            <Link href="/app/simulator">simulator</Link>.
           </p>
         </Panel>
       ) : (

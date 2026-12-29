@@ -177,14 +177,12 @@ function lookUp(name: string, records: CashRecords): Lookup | null {
   }
 }
 
-/** The shortfall that a person can accept as a bank fee. */
-export const BANK_FEE_LIMIT: Cents = 2500;
-
 /** Finds a reason to refuse a proposal. The result is null if there is none. */
 export function findProblem(proposal: MatchProposal, records: CashRecords): string | null {
   const { payment, open } = records;
   const checks = checkMatch({
     amount: payment.amount,
+    memo: payment.memo,
     proposed: proposal.invoices,
     open,
     periodOpen: true,
@@ -192,10 +190,6 @@ export function findProblem(proposal: MatchProposal, records: CashRecords): stri
   const failed = checks.filter((check) => !check.passed);
   if (failed.length === 0) return null;
 
-  const [only, ...rest] = open.filter((invoice) => proposal.invoices.includes(invoice.number));
-  const isNamed = only && payment.memo.toUpperCase().includes(only.number);
-  const short = only ? only.balance - payment.amount : 0;
-  if (rest.length === 0 && isNamed && short > 0 && short <= BANK_FEE_LIMIT) return null;
   return `Failed: ${failed.map((check) => check.label.toLowerCase()).join("; ")}.`;
 }
 

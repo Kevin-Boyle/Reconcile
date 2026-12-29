@@ -12,22 +12,30 @@ import { cx } from "../ui";
 const MENU = [
   { href: "/app", label: "Queue" },
   { href: "/app/ledger", label: "Ledger" },
+  { href: "/app/simulator", label: "Simulator" },
 ];
 
 export function AppShell(props: {
   today: IsoDate;
   role: Role;
   visitorNumber: number;
+  /** Hours until the demo company goes back to its starting data. */
+  hoursToReset: number;
   children: ReactNode;
 }) {
   const path = usePathname();
   const isCurrent = (href: string) =>
-    href === "/app" ? !path.startsWith("/app/ledger") : path.startsWith(href);
+    href === "/app"
+      ? !MENU.some((item) => item.href !== "/app" && path.startsWith(item.href))
+      : path.startsWith(href);
   return (
     <div className="min-h-screen">
       <div className="flex min-h-11 flex-wrap items-center gap-x-5 gap-y-1.5 bg-ink px-4 py-2 text-[13px] text-white sm:px-6">
         <strong className="font-semibold">Shared demo</strong>
         <span className="text-accent-mid">{formatDate(props.today, { year: true })}</span>
+        <span className="text-accent-mid">
+          Resets in {props.hoursToReset === 1 ? "an hour" : `${props.hoursToReset} hours`}
+        </span>
         <form action={switchRole} className="flex items-center gap-2 sm:ml-auto">
           <label htmlFor="role" className="text-accent-mid">
             Role

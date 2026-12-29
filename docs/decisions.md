@@ -49,3 +49,15 @@ The role menu changes the visitor's role in the database, and the server checks 
 ## Other visitors see a number, not a name
 
 Google gives a name and an email address. The sign-in tables keep them, and other visitors see only a label such as Visitor 12.
+
+## The simulator plans payments when it issues an invoice
+
+Each customer has a habit, such as early, late or two months at once. The invoice number starts the random choices, so the plan for an invoice never depends on what visitors did. A test runs 90 days twice and compares every entry, payment and invoice.
+
+## One change to the books at a time
+
+Every change takes the same lock first. A clock move, an approval and a new payment therefore run one after another and cannot block each other. This is enough for a demo. A company with many people posting at once would need a lock for each customer.
+
+## A person can accept a small bank fee
+
+If the memo names one invoice and the payment is short by $25 or less, a person can match it. The difference goes to processing fees. The rules do not do this by themselves yet, although the plan allows it, because the test scores in the tour measure the stricter rules.

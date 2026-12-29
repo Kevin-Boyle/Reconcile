@@ -85,12 +85,15 @@ export function applyPaymentEntry(
   date: IsoDate,
   source: string,
   applications: readonly { invoice: string; amount: Cents }[],
+  /** The part of the invoices that the bank kept. */
+  fee: Cents = 0,
 ): Entry {
   return assertPostable({
     date,
     description: `Apply ${source} to ${applications.map((a) => a.invoice).join(", ")}`,
     lines: [
-      debit("unapplied", sum(applications.map((a) => a.amount)), source),
+      debit("unapplied", sum(applications.map((a) => a.amount)) - fee, source),
+      ...(fee > 0 ? [debit("processingFees", fee, "Taken by the bank")] : []),
       ...applications.map((a) => credit("receivable", a.amount, a.invoice)),
     ],
   });

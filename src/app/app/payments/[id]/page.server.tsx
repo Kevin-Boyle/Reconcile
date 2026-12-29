@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AskAgent, LiveReview } from "@/components/app/live-review";
+import { AskAgent, HandMatch, LiveReview } from "@/components/app/live-review";
 import { EntryTable } from "@/components/entry-table";
 import { MatchEvidence } from "@/components/match-evidence";
 import { ButtonLink, PageHeader, Panel, PanelTitle } from "@/components/ui";
 import { formatDate } from "@/core/dates";
+import { type MatchResult, matchPayment } from "@/core/matching";
 import { formatCents } from "@/core/money";
 import { requireVisitor } from "@/server/auth";
 import { getEarlierPayments, getOpenInvoices, getPayment, getToday } from "@/server/cash";
@@ -14,6 +15,15 @@ import { listEntries } from "@/server/ledger";
 import { getLastProposal, getLastRun } from "@/server/queue";
 
 export const metadata: Metadata = { title: "Match a payment" };
+
+function whyItStopped(result: MatchResult): string {
+  if (result.kind === "ambiguous") {
+    return "More than one set of invoices adds up to this payment, so the rules stopped.";
+  }
+  return result.kind === "none"
+    ? `The rules could not match this payment. ${result.reason}`
+    : "An invoice changed after this payment arrived, and the rules can match it now.";
+}
 
 export default async function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -30,7 +40,10 @@ export default async function PaymentPage({ params }: { params: Promise<{ id: st
   ]);
   const proposal = last?.status === "rejected" ? null : last;
   const isMatched = payment.unapplied === 0;
-  const [entry] = proposal?.entryId ? await listEntries(pool, { id: proposal.entryId }) : [];
+  const entries = isMatched ? await listEntries(pool, { applies: id }) : [];
+  const [entry] = entries;
+  const rules = matchPayment({ amount: payment.unapplied, memo: payment.memo }, open);
+  const canDecide = actor.role === "billing_specialist";
 
   return (
     <>
@@ -55,11 +68,11 @@ export default async function PaymentPage({ params }: { params: Promise<{ id: st
         {proposal?.status === "waiting" && (
           <LiveReview
             proposalId={proposal.id}
-            payment={{ reference: payment.id, amount: payment.unapplied }}
+            payment={{ reference: payment.id, amount: payment.unapplied, memo: payment.memo }}
             today={today}
             open={open}
             choices={proposal.choices}
-            canDecide={actor.role === "billing_specialist"}
+            canDecide={canDecide}
           />
         )}
         {isMatched && (
@@ -86,14 +99,25 @@ export default async function PaymentPage({ params }: { params: Promise<{ id: st
           </Panel>
         )}
         {!isMatched && !proposal && (
-          <AskAgent
-            paymentId={id}
-            last={
-              last?.status === "rejected"
-                ? "The last proposal was rejected."
-                : run && `The last run ended without a proposal. ${run.outcome ?? ""}`
-            }
-          />
+          <div className="flex flex-col gap-5">
+            <AskAgent
+              paymentId={id}
+              why={whyItStopped(rules)}
+              last={
+                last?.status === "rejected"
+                  ? "The last proposal was rejected."
+                  : run && `The last run ended without a proposal. ${run.outcome ?? ""}`
+              }
+            />
+            {open.length > 0 && (
+              <HandMatch
+                payment={{ reference: payment.id, amount: payment.unapplied, memo: payment.memo }}
+                today={today}
+                open={open}
+                canDecide={canDecide}
+              />
+            )}
+          </div>
         )}
       </div>
     </>

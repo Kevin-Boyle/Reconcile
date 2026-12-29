@@ -6,9 +6,10 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { requestMatch } from "@/server/agent-runs";
 import { getAuth, getVisitor, requireVisitor } from "@/server/auth";
-import { approveMatch, type DecisionResult, rejectMatch } from "@/server/cash";
+import { approveMatch, type DecisionResult, matchByHand, rejectMatch } from "@/server/cash";
 import { getPool, transaction } from "@/server/db";
 import { isRole } from "@/server/roles";
+import { advanceClock, isTrouble, makeTrouble } from "@/server/simulator";
 
 // The browser can call every function in this file with any value. Each one
 // checks who is calling and what they sent.
@@ -40,6 +41,41 @@ export async function reject(input: unknown): Promise<DecisionResult> {
   const result = await transaction((client) =>
     rejectMatch(client, { ...parsed.data, actor: visitor.actor }),
   );
+  revalidatePath("/app", "layout");
+  return result;
+}
+
+const handMatch = z.object({
+  paymentId: z.string().max(40),
+  invoices: z.array(z.string().max(20)).min(1).max(5),
+});
+
+export async function match(input: unknown): Promise<DecisionResult> {
+  const visitor = await getVisitor();
+  if (!visitor) return SIGNED_OUT;
+  const parsed = handMatch.safeParse(input);
+  if (!parsed.success) return { ok: false, reason: "The request was not valid." };
+  const result = await transaction((client) =>
+    matchByHand(client, { ...parsed.data, actor: visitor.actor }),
+  );
+  revalidatePath("/app", "layout");
+  return result;
+}
+
+export async function moveClock(by: unknown): Promise<Awaited<ReturnType<typeof advanceClock>>> {
+  const visitor = await getVisitor();
+  if (!visitor) return { ok: false, reason: "Your sign-in ended. Sign in again." };
+  if (by !== "day" && by !== "month") return { ok: false, reason: "The request was not valid." };
+  const result = await transaction((client) => advanceClock(client, { by, actor: visitor.actor }));
+  revalidatePath("/app", "layout");
+  return result;
+}
+
+export async function breakIt(kind: unknown): Promise<Awaited<ReturnType<typeof makeTrouble>>> {
+  const visitor = await getVisitor();
+  if (!visitor) return { ok: false, reason: "Your sign-in ended. Sign in again." };
+  if (!isTrouble(kind)) return { ok: false, reason: "The request was not valid." };
+  const result = await transaction((client) => makeTrouble(client, { kind, actor: visitor.actor }));
   revalidatePath("/app", "layout");
   return result;
 }

@@ -16,6 +16,7 @@ import {
   getEarlierPayments,
   getOpenInvoices,
   getPayment,
+  lockCompany,
   recordAudit,
 } from "./cash";
 import { type Client, getPool, transaction } from "./db";
@@ -84,19 +85,12 @@ function exampleRun(records: CashRecords): AgentRun | null {
   };
 }
 
-/**
- * Locks the payment until the transaction ends. The start and the end of a run
- * both take this lock. Without it, a second run can start while the first one saves
- * its proposal, because the second one does not see that proposal yet.
- */
-async function lockPayment(client: Client, paymentId: string): Promise<void> {
-  await client.query("select 1 from company.payments where id = $1 for update", [paymentId]);
-}
-
 /** Gives the new run, or null if the payment has a run, a proposal or a match already. */
 async function startRun(paymentId: string): Promise<string | null> {
   return transaction(async (client) => {
-    await lockPayment(client, paymentId);
+    // The end of a run takes the same lock. Without it, a second run can start while
+    // the first one saves its proposal, because it does not see that proposal yet.
+    await lockCompany(client);
     const payment = await getPayment(client, paymentId);
     if (!payment || payment.unapplied === 0) return null;
     const { rows } = await client.query(
@@ -115,12 +109,17 @@ async function startRun(paymentId: string): Promise<string | null> {
 async function saveRun(
   client: Client,
   input: { runId: string; run: AgentRun; records: CashRecords; digest: string; actor: Actor },
-): Promise<void> {
+): Promise<boolean> {
   const { actor, digest, records, run, runId } = input;
-  const { result } = run;
+  let { result } = run;
+  await lockCompany(client);
+  const payment = await getPayment(client, records.payment.id);
+  // A person can match the payment while the agent works.
+  if (result.kind === "proposal" && payment?.unapplied === 0) {
+    result = { kind: "failed", reason: "A person matched this payment while the agent worked." };
+  }
   const status = { proposal: "proposed", ask: "passed to a person", failed: "failed" }[result.kind];
-  await lockPayment(client, records.payment.id);
-  await client.query(
+  const saved = await client.query(
     `update company.agent_runs set status = $2, steps = $3, outcome = $4, input_tokens = $5,
        output_tokens = $6, cost_micros = $7, finished_at = now() where id = $1`,
     [
@@ -133,6 +132,8 @@ async function saveRun(
       costMicros(DEFAULT_MODEL, run.usage),
     ],
   );
+  // The daily reset removes the runs that were in progress.
+  if (saved.rowCount === 0) return false;
   if (result.kind === "proposal") {
     const { proposal } = result;
     const key = [...proposal.invoices].sort().join();
@@ -167,6 +168,7 @@ async function saveRun(
     subject: records.payment.id,
     detail: { run: runId, outcome: status },
   });
+  return true;
 }
 
 /**
@@ -238,7 +240,7 @@ export async function requestMatch(
   };
 
   const finished = run;
-  await transaction((client) =>
+  const saved = await transaction((client) =>
     saveRun(client, {
       runId,
       run: finished,
@@ -247,7 +249,9 @@ export async function requestMatch(
       actor: user.actor,
     }),
   );
-  return { ok: true, runId };
+  return saved
+    ? { ok: true, runId }
+    : { ok: false, reason: "The demo company was reset while the agent worked. Ask again." };
 }
 
 export interface SavedRun {

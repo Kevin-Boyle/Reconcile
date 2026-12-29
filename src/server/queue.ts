@@ -66,6 +66,32 @@ export async function getLastRun(db: Db, paymentId: string): Promise<LastRun | n
   return rows[0] ?? null;
 }
 
+export interface DayCheck {
+  day: IsoDate;
+  checks: number;
+  failed: string[];
+}
+
+export async function getDayChecks(db: Db, limit = 31): Promise<DayCheck[]> {
+  const { rows } = await db.query("select * from company.day_checks order by day desc limit $1", [
+    limit,
+  ]);
+  return rows;
+}
+
+export interface ClockState {
+  today: IsoDate;
+  movedAt: Date | null;
+  movedBy: number | null;
+}
+
+export async function getClock(db: Db): Promise<ClockState> {
+  const { rows } = await db.query(
+    `select today, moved_at as "movedAt", moved_by as "movedBy" from company.clock`,
+  );
+  return rows[0];
+}
+
 export interface AuditEvent {
   id: number;
   at: Date;
