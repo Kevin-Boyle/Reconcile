@@ -1,0 +1,52 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  --color-ink: #17211d;
+  --color-soft: #3f4b45;
+  --color-muted: #55625c;
+  --color-page: #f6f8f7;
+  --color-panel: #ffffff;
+  --color-head: #fafbfa;
+  --color-line: #dfe4e1;
+  --color-edge: #bfc8c3;
+  --color-pick: #e6ece9;
+
+  /* Main actions and links. */
+  --color-accent: #14523f;
+  --color-accent-deep: #0b3428;
+  --color-accent-mid: #b9dccb;
+  --color-accent-soft: #e3f1ea;
+
+  /* Only work that an agent proposed uses violet. */
+  --color-agent: #5140a8;
+  --color-agent-ink: #43348f;
+  --color-agent-soft: #f4f2fc;
+
+  --color-warn: #7a4300;
+  --color-warn-soft: #fcefd9;
+  --color-mark: #fbe7b8;
+}
+
+@layer base {
+  body {
+    @apply bg-page font-sans text-sm/[21px] text-ink antialiased;
+  }
+  a {
+    @apply text-accent underline-offset-2 hover:text-accent-deep;
+  }
+  button,
+  summary {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-agent);
+    outline-offset: 2px;
+  }
+  th {
+    font-weight: 400;
+    text-align: left;
+  }
+}
