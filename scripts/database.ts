@@ -2,10 +2,9 @@
 //   pnpm db:migrate  makes the sign-in and visitor tables. It is safe to repeat.
 //   pnpm db:reset    also builds the demo company again from its starting data.
 //   pnpm db:worker   does both, then stays open and resets the company every night.
-import { readFile } from "node:fs/promises";
 import { setTimeout } from "node:timers/promises";
-import { getMigrations } from "better-auth/db/migration";
 import { connectAsOwner, getPool, transaction } from "../src/server/db";
+import { migrate } from "../src/server/migrate";
 import { deleteOldVisitors, resetIfDue } from "../src/server/reset";
 import { resetCompany } from "../src/server/seed";
 
@@ -17,11 +16,7 @@ if (command !== "migrate" && command !== "reset" && command !== "worker") {
 
 connectAsOwner();
 const pool = getPool();
-const { runMigrations } = await getMigrations({ database: pool });
-await runMigrations();
-await transaction(async (client) => {
-  await client.query(await readFile("db/visitors.sql", "utf8"));
-});
+await migrate();
 console.log("The sign-in tables are ready.");
 
 if (command === "reset") {

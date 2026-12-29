@@ -1,6 +1,7 @@
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getPool } from "@/server/db";
+import { migrate } from "@/server/migrate";
 import { saveStart } from "./start";
 
 const url = process.env.TEST_WEB_DATABASE_URL;
@@ -8,7 +9,10 @@ const url = process.env.TEST_WEB_DATABASE_URL;
 /** The web app connects with this role. A fault in the app must not get past these limits. */
 describe.skipIf(!url)("the database role of the web app", () => {
   const web = new pg.Pool({ connectionString: url });
-  beforeAll(saveStart, 30_000);
+  beforeAll(async () => {
+    await migrate();
+    await saveStart();
+  }, 30_000);
   afterAll(async () => {
     await web.end();
     await getPool().end();
