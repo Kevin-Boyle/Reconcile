@@ -3,6 +3,7 @@ import Link from "next/link";
 import { PageHeader, Panel, PanelTitle, RowHead, Table, Tag, Td, Th } from "@/components/ui";
 import { formatDate } from "@/core/dates";
 import { formatCents } from "@/core/money";
+import { listDisputes, listWaitingAdjustments } from "@/server/adjustments";
 import { requireVisitor } from "@/server/auth";
 import { listDrafts } from "@/server/billing";
 import { getPool } from "@/server/db";
@@ -15,12 +16,14 @@ export default async function QueuePage() {
   // Each page checks the sign-in itself. Next.js can send a page without its layout.
   await requireVisitor();
   const pool = getPool();
-  const [items, drafts, activity] = await Promise.all([
+  const [items, drafts, corrections, disputes, activity] = await Promise.all([
     getQueue(pool),
     listDrafts(pool),
+    listWaitingAdjustments(pool),
+    listDisputes(pool),
     getActivity(pool),
   ]);
-  const count = items.length + drafts.length;
+  const count = items.length + drafts.length + corrections.length + disputes.length;
   return (
     <>
       <PageHeader title="Queue">
@@ -64,6 +67,34 @@ export default async function QueuePage() {
                   <Td right>{formatCents(draft.draft.total)}</Td>
                 </tr>
               ))}
+              {corrections.map((item) => (
+                <tr key={item.id}>
+                  <RowHead>
+                    <Link href={`/app/corrections/${item.id}`} className="font-medium">
+                      Approve a {item.kind} for {item.customer}
+                    </Link>
+                  </RowHead>
+                  <Td>
+                    <Tag tone="warn">Waits for approval</Tag>
+                  </Td>
+                  <Td className="hidden sm:table-cell">{formatDate(item.requested)}</Td>
+                  <Td right>{formatCents(item.amount)}</Td>
+                </tr>
+              ))}
+              {disputes.map((item) => (
+                <tr key={item.id}>
+                  <RowHead>
+                    <Link href={`/app/invoices/${item.invoiceNumber}`} className="font-medium">
+                      Answer a dispute from {item.customer}
+                    </Link>
+                  </RowHead>
+                  <Td>
+                    <Tag tone="warn">Disputed</Tag>
+                  </Td>
+                  <Td className="hidden sm:table-cell">{formatDate(item.opened)}</Td>
+                  <Td right>{formatCents(item.amount)}</Td>
+                </tr>
+              ))}
               {items.map((item) => (
                 <tr key={item.paymentId}>
                   <RowHead>
@@ -72,7 +103,13 @@ export default async function QueuePage() {
                     </Link>
                   </RowHead>
                   <Td>
-                    <Tag tone={item.state === "needs a match" ? "plain" : "agent"}>
+                    <Tag
+                      tone={
+                        item.state === "needs a match" || item.state === "unknown sender"
+                          ? "plain"
+                          : "agent"
+                      }
+                    >
                       {item.state[0]?.toUpperCase() + item.state.slice(1)}
                     </Tag>
                   </Td>

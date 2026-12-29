@@ -70,3 +70,31 @@ export async function listInvoices(
   );
   return rows;
 }
+
+export interface AgingRow {
+  label: string;
+  invoices: number;
+  amount: Cents;
+}
+
+const AGES = [
+  "Not due yet",
+  "1 to 30 days late",
+  "31 to 60 days late",
+  "61 to 90 days late",
+  "More than 90 days late",
+];
+
+/** Groups what customers owe by how late it is. */
+export async function receivablesAging(db: Db, today: IsoDate): Promise<AgingRow[]> {
+  const { rows } = await db.query(
+    `select case when due >= $1 then 0 else least(4, ceil(($1::date - due) / 30.0)::int) end as age,
+       count(*)::int as invoices, sum(balance)::bigint as amount
+     from company.invoice_balances where balance > 0 group by age`,
+    [today],
+  );
+  return AGES.map((label, age) => {
+    const row = rows.find((r) => r.age === age);
+    return { label, invoices: row?.invoices ?? 0, amount: row?.amount ?? 0 };
+  });
+}

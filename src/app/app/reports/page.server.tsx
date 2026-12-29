@@ -1,18 +1,22 @@
 import type { Metadata } from "next";
-import { PageHeader, Panel, RowHead, Table, Td, Th } from "@/components/ui";
+import { PageHeader, Panel, PanelTitle, RowHead, Table, Td, Th } from "@/components/ui";
 import { formatDate } from "@/core/dates";
 import { formatCents, formatWhole } from "@/core/money";
 import { requireVisitor } from "@/server/auth";
 import { getToday } from "@/server/cash";
 import { getPool } from "@/server/db";
-import { monthlyReport } from "@/server/reports";
+import { monthlyReport, receivablesAging } from "@/server/reports";
 
 export const metadata: Metadata = { title: "Reports" };
 
 export default async function ReportsPage() {
   await requireVisitor();
   const pool = getPool();
-  const months = await monthlyReport(pool, await getToday(pool));
+  const today = await getToday(pool);
+  const [months, aging] = await Promise.all([
+    monthlyReport(pool, today),
+    receivablesAging(pool, today),
+  ]);
   return (
     <>
       <PageHeader title="Reports">
@@ -42,6 +46,29 @@ export default async function ReportsPage() {
                 <Td right>{formatCents(row.usage)}</Td>
                 <Td right>{formatCents(row.service)}</Td>
                 <Td right>{formatCents(row.deferred)}</Td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      </Panel>
+      <Panel className="overflow-hidden">
+        <div className="px-5 py-3.5">
+          <PanelTitle>What customers owe on {formatDate(today, { year: true })}</PanelTitle>
+        </div>
+        <Table label="Receivables by age">
+          <thead className="border-line border-t">
+            <tr>
+              <Th>Age</Th>
+              <Th right>Invoices</Th>
+              <Th right>Amount</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {aging.map((row) => (
+              <tr key={row.label}>
+                <RowHead>{row.label}</RowHead>
+                <Td right>{row.invoices}</Td>
+                <Td right>{formatCents(row.amount)}</Td>
               </tr>
             ))}
           </tbody>

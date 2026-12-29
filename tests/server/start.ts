@@ -22,6 +22,7 @@ const TABLES = [
   "seen_invoices",
   "planned_payments",
   "day_checks",
+  "late_charges",
 ];
 
 /** Builds the company once and keeps a copy, because a full build takes seconds. */
@@ -52,7 +53,7 @@ async function restore(client: Client): Promise<void> {
     await client.query("set constraints all immediate");
     await client.query(`alter table company.${table} enable trigger user`);
   }
-  for (const table of ["customers", "entries", "planned_payments"]) {
+  for (const table of ["customers", "entries", "planned_payments", "late_charges"]) {
     await client.query(
       `select setval(pg_get_serial_sequence('company.${table}', 'id'), max(id)) from company.${table}`,
     );

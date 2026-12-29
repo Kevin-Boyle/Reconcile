@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { CorrectionForm, SenderForm, WaitingCorrection } from "@/components/app/corrections";
 import { AskAgent, HandMatch, LiveReview } from "@/components/app/live-review";
 import { EntryTable } from "@/components/entry-table";
 import { MatchEvidence } from "@/components/match-evidence";
@@ -8,6 +9,7 @@ import { ButtonLink, PageHeader, Panel, PanelTitle } from "@/components/ui";
 import { formatDate } from "@/core/dates";
 import { type MatchResult, matchPayment } from "@/core/matching";
 import { formatCents } from "@/core/money";
+import { listPaymentAdjustments, listPossibleSenders, REASONS } from "@/server/adjustments";
 import { requireVisitor } from "@/server/auth";
 import { getEarlierPayments, getOpenInvoices, getPayment, getToday } from "@/server/cash";
 import { getPool } from "@/server/db";
@@ -31,15 +33,19 @@ export default async function PaymentPage({ params }: { params: Promise<{ id: st
   const pool = getPool();
   const payment = await getPayment(pool, id);
   if (!payment) notFound();
-  const [today, open, history, last, run] = await Promise.all([
+  const [today, open, history, last, run, returns, senders] = await Promise.all([
     getToday(pool),
     getOpenInvoices(pool, payment.customerId),
     getEarlierPayments(pool, payment.customerId),
     getLastProposal(pool, id),
     getLastRun(pool, id),
+    listPaymentAdjustments(pool, id),
+    payment.customerId === null ? listPossibleSenders(pool, payment.amount) : [],
   ]);
   const proposal = last?.status === "rejected" ? null : last;
-  const isMatched = payment.unapplied === 0;
+  const returned = returns.find((item) => item.status === "approved");
+  const waiting = returns.find((item) => item.status === "waiting");
+  const isMatched = payment.unapplied === 0 && !returned;
   const entries = isMatched ? await listEntries(pool, { applies: id }) : [];
   const [entry] = entries;
   const rules = matchPayment({ amount: payment.unapplied, memo: payment.memo }, open);
@@ -98,23 +104,53 @@ export default async function PaymentPage({ params }: { params: Promise<{ id: st
             </div>
           </Panel>
         )}
-        {!isMatched && !proposal && (
+        {returned && (
+          <Panel className="p-5 sm:px-6">
+            <PanelTitle>This payment was sent back</PanelTitle>
+            <p className="mt-1.5">
+              <Link href={`/app/corrections/${returned.id}`}>See the refund</Link>
+            </p>
+          </Panel>
+        )}
+        {!isMatched && !returned && !proposal && (
           <div className="flex flex-col gap-5">
-            <AskAgent
-              paymentId={id}
-              why={whyItStopped(rules)}
-              last={
-                last?.status === "rejected"
-                  ? "The last proposal was rejected."
-                  : run && `The last run ended without a proposal. ${run.outcome ?? ""}`
-              }
-            />
+            {waiting && <WaitingCorrection {...waiting} />}
+            {payment.customerId === null && !waiting && (
+              <SenderForm paymentId={id} senders={senders} canDecide={canDecide} />
+            )}
+            {payment.customerId !== null && (
+              <AskAgent
+                paymentId={id}
+                why={whyItStopped(rules)}
+                last={
+                  last?.status === "rejected"
+                    ? "The last proposal was rejected."
+                    : run && `The last run ended without a proposal. ${run.outcome ?? ""}`
+                }
+              />
+            )}
             {open.length > 0 && (
               <HandMatch
                 payment={{ reference: payment.id, amount: payment.unapplied, memo: payment.memo }}
                 today={today}
                 open={open}
                 canDecide={canDecide}
+              />
+            )}
+            {!waiting && (
+              <CorrectionForm
+                title="Send it back"
+                paymentId={id}
+                options={[
+                  {
+                    label: "Refund",
+                    kind: "refund",
+                    lineNumber: null,
+                    most: payment.unapplied,
+                    reasons: REASONS.refund,
+                  },
+                ]}
+                canPrepare={canDecide}
               />
             )}
           </div>

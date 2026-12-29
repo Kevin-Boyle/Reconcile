@@ -1,5 +1,6 @@
+import type { Charge } from "./billing";
 import { addDays, daysBetween, type IsoDate } from "./dates";
-import { type Cents, divideRounded, sum } from "./money";
+import { type Cents, divideRounded, formatCents, sum } from "./money";
 
 export interface LateChargeTerms {
   /** The yearly rate in hundredths of a percent. For example, 18% is 1800. */
@@ -19,18 +20,18 @@ export interface LateChargePart {
  * Calculates simple daily interest on an unpaid invoice. The day a payment
  * arrives counts as a late day. If the balance is paid within the grace period,
  * nothing is charged. After the grace period, interest counts from the day
- * after the due date. Interest is never charged on earlier interest.
+ * after the due date. Interest is never charged on earlier interest, and it
+ * stops on an amount while the customer disputes it.
  */
 export function lateCharge(
   invoice: { amount: Cents; due: IsoDate },
   payments: readonly { date: IsoDate; amount: Cents }[],
   asOf: IsoDate,
   terms: LateChargeTerms | null,
+  disputes: readonly { opened: IsoDate; closed: IsoDate | null; amount: Cents }[] = [],
 ): { total: Cents; parts: LateChargePart[] } {
   if (!terms) return { total: 0, parts: [] };
-  const received = [...payments]
-    .filter((payment) => payment.date <= asOf)
-    .sort((a, b) => (a.date < b.date ? -1 : 1));
+  const received = payments.filter((payment) => payment.date <= asOf);
 
   const graceEnd = addDays(invoice.due, terms.graceDays);
   const paidInGrace = sum(received.filter((p) => p.date <= graceEnd).map((p) => p.amount));
@@ -47,10 +48,50 @@ export function lateCharge(
     parts.push({ from, to, balance, days, amount });
     from = to;
   };
-  for (const payment of received) {
-    if (payment.date > invoice.due) close(payment.date);
-    balance -= payment.amount;
+  const changes = [
+    ...received,
+    ...disputes.flatMap(({ opened, closed, amount }) => [
+      { date: opened, amount },
+      ...(closed ? [{ date: closed, amount: -amount }] : []),
+    ]),
+  ].filter((change) => change.date <= asOf);
+  changes.sort((x, y) => x.date.localeCompare(y.date));
+  for (const change of changes) {
+    if (change.date > invoice.due) {
+      close(change.date);
+      from = change.date;
+    }
+    balance -= change.amount;
   }
   close(asOf);
   return { total: sum(parts.map((part) => part.amount)), parts };
+}
+
+/** Makes the invoice line for interest that is not billed yet. */
+export function lateChargeLine(
+  number: string,
+  { total, parts }: { total: Cents; parts: LateChargePart[] },
+  billedBefore: Cents,
+  terms: LateChargeTerms,
+): Charge | null {
+  const first = parts[0];
+  const last = parts.at(-1);
+  if (!first || !last || total <= billedBefore) return null;
+  const rate = `${terms.annualRateBps / 100}%`;
+  const working = parts.map(
+    (part) =>
+      `${formatCents(part.balance)} × ${rate} × ${part.days} ÷ 365 = ${formatCents(part.amount)}`,
+  );
+  return {
+    lineId: number,
+    kind: "late charge",
+    description: `Late charge on ${number}`,
+    period: { start: addDays(first.from, 1), end: last.to },
+    amount: total - billedBefore,
+    working:
+      `${working.join(", plus ")}.` +
+      (billedBefore > 0
+        ? ` ${formatCents(billedBefore)} of this was billed or waived before.`
+        : ""),
+  };
 }

@@ -4,11 +4,25 @@ import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
+import {
+  type AdjustmentKind,
+  decideAdjustment,
+  decideDispute,
+  identifySender,
+  REASONS,
+  requestAdjustment,
+} from "@/server/adjustments";
 import { requestMatch } from "@/server/agent-runs";
 import { getAuth, getVisitor, requireVisitor } from "@/server/auth";
 import { addPurchaseOrder, approveInvoice, excludeUsage } from "@/server/billing";
-import { approveMatch, type DecisionResult, matchByHand, rejectMatch } from "@/server/cash";
-import { getPool, transaction } from "@/server/db";
+import {
+  type Actor,
+  approveMatch,
+  type DecisionResult,
+  matchByHand,
+  rejectMatch,
+} from "@/server/cash";
+import { type Client, getPool, transaction } from "@/server/db";
 import { isRole } from "@/server/roles";
 import { advanceClock, isTrouble, makeTrouble } from "@/server/simulator";
 
@@ -101,6 +115,51 @@ export async function decideDraft(input: unknown): Promise<DecisionResult> {
   });
   revalidatePath("/app", "layout");
   return result;
+}
+
+const correction = z
+  .object({
+    kind: z.enum(Object.keys(REASONS) as [AdjustmentKind, ...AdjustmentKind[]]),
+    invoiceNumber: z.string().max(20).optional(),
+    paymentId: z.string().max(40).optional(),
+    lineNumber: z.int().positive().nullable(),
+    amount: z.int().positive().optional(),
+    reason: z.string().max(60),
+  })
+  .refine((input) => Boolean(input.invoiceNumber) !== Boolean(input.paymentId));
+
+/** Runs a change for the signed-in visitor, after the input passes its schema. */
+async function change<Input, Result extends DecisionResult>(
+  schema: z.ZodType<Input>,
+  input: unknown,
+  run: (client: Client, input: Input & { actor: Actor }) => Promise<Result>,
+): Promise<Result | DecisionResult> {
+  const visitor = await getVisitor();
+  if (!visitor) return SIGNED_OUT;
+  const parsed = schema.safeParse(input);
+  if (!parsed.success) return { ok: false, reason: "The request was not valid." };
+  const result = await transaction((client) =>
+    run(client, { ...parsed.data, actor: visitor.actor }),
+  );
+  revalidatePath("/app", "layout");
+  return result;
+}
+
+export async function correct(input: unknown): Promise<DecisionResult & { id?: string }> {
+  return change(correction, input, requestAdjustment);
+}
+
+export async function decideCorrection(input: unknown): Promise<DecisionResult> {
+  return change(z.object({ id: z.uuid(), approve: z.boolean() }), input, decideAdjustment);
+}
+
+export async function answerDispute(input: unknown): Promise<DecisionResult & { id?: string }> {
+  return change(z.object({ id: z.uuid(), accept: z.boolean() }), input, decideDispute);
+}
+
+export async function sayWhoSent(input: unknown): Promise<DecisionResult> {
+  const schema = z.object({ paymentId: z.string().max(40), customerId: z.int().positive() });
+  return change(schema, input, identifySender);
 }
 
 export async function askAgent(input: unknown): Promise<DecisionResult> {

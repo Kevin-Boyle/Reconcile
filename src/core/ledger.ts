@@ -142,6 +142,7 @@ export function invoiceEntry(invoice: InvoiceDraft, contractAsset: Cents): Entry
     credit("contractAsset", clearsAsset, "Earned before it was billed"),
     credit("deferred", fixed - clearsAsset, "Billed before it is earned"),
     credit("unbilled", usage, "Usage accrued last month"),
+    credit("lateCharges", total("late charge"), "Interest on late invoices"),
   ].filter((line) => line.debit !== 0 || line.credit !== 0);
   return assertPostable({ date: invoice.issued, description: "Invoice issued", lines });
 }

@@ -1,6 +1,7 @@
-import { draftInvoice, type InvoiceDraft, usageCharge } from "@/core/billing";
+import { type Charge, draftInvoice, type InvoiceDraft, usageCharge } from "@/core/billing";
 import type { Contract } from "@/core/contract";
 import { addDays, addMonths, formatDate, type IsoDate, monthEnd, monthStart } from "@/core/dates";
+import { lateCharge, lateChargeLine } from "@/core/late-charges";
 import { credit, debit, invoiceEntry, revenueEntry } from "@/core/ledger";
 import { type Cents, formatCents, formatCount, sum } from "@/core/money";
 import { earnedIn } from "@/core/revenue";
@@ -15,6 +16,7 @@ import {
   periodStarting,
 } from "./contracts";
 import type { Client, Db } from "./db";
+import { listLateInvoices } from "./late-charges";
 import { nextNumber, postEntry } from "./ledger";
 
 /** Usage this far from its average needs a review. The plan sets it at 20%. */
@@ -95,6 +97,19 @@ interface Prepared {
   months: IsoDate[];
 }
 
+/** Gives one invoice line for each late invoice of a contract with interest to bill. */
+async function pendingLateCharges(db: Db, contract: Contract, asOf: IsoDate): Promise<Charge[]> {
+  const terms = contract.lateCharge;
+  if (!terms) return [];
+  const late = await listLateInvoices(db, { contractId: contract.id }, asOf);
+  return late.flatMap((invoice) => {
+    // The money can be here already. The next invoice bills the interest, when it is matched.
+    if (invoice.hasUnmatchedCash) return [];
+    const result = lateCharge(invoice, invoice.payments, asOf, terms, invoice.disputes);
+    return lateChargeLine(invoice.number, result, invoice.settled, terms) ?? [];
+  });
+}
+
 async function prepareDraft(
   db: Db,
   contract: Contract,
@@ -120,6 +135,10 @@ async function prepareDraft(
   const credit =
     billingDate >= (contract.promoCreditFrom ?? contract.start) ? contract.promoCredit : 0;
   const draft = draftInvoice(contract, billingDate, months, credit - rows[0].used);
+  for (const line of await pendingLateCharges(db, contract, issued)) {
+    draft.charges.push(line);
+    draft.total += line.amount;
+  }
   return {
     draft: { ...draft, issued, due: addDays(issued, contract.netDays) },
     months: months.map(({ month }) => month),
@@ -165,6 +184,12 @@ async function issue(
      where contract_id = $2 and month = any ($3::date[])`,
     [number, contract.id, months],
   );
+  await client.query(
+    `insert into company.late_charges (late_invoice, through, amount, billed_on)
+     select charge ->> 'lineId', $2, (charge ->> 'amount')::bigint, $1
+     from jsonb_array_elements($3::jsonb) as charge where charge ->> 'kind' = 'late charge'`,
+    [number, draft.issued, JSON.stringify(draft.charges)],
+  );
   const balances = (await contractBalances(client, contract.id)).get(contract.id) ?? NO_BALANCES;
   await postEntry(
     client,
@@ -187,8 +212,8 @@ export async function runBilling(
   const result = { issued: 0, inReview: 0 };
   for (const record of records) {
     const { contract } = record;
-    // The usage of the last month is billed after the contract has ended.
-    const isFinal = contract.end < today && today === addMonths(monthStart(contract.end), 1);
+    // After the contract has ended, the first of the month bills the last usage and any interest.
+    const isFinal = contract.end < today && today === monthStart(today);
     if (!periodStarting(contract, today) && !isFinal) continue;
     const prepared = await prepareDraft(client, contract, today);
     const { draft } = prepared;
@@ -251,6 +276,46 @@ export async function recognizeMonth(
       });
     }
   }
+}
+
+/** The share of an open invoice that the company expects to lose, by days late. An assumption. */
+const EXPECTED_LOSS = [
+  { days: 90, percent: 50 },
+  { days: 60, percent: 15 },
+  { days: 30, percent: 5 },
+  { days: 0, percent: 1 },
+];
+
+/** On the last day of a month, brings the allowance to the expected loss on late invoices. */
+export async function estimateLosses(client: Client, today: IsoDate): Promise<void> {
+  const { rows } = await client.query(
+    `select $1::date - due as days, balance from company.invoice_balances
+     where balance > 0 and due < $1`,
+    [today],
+  );
+  const target = sum(
+    (rows as { days: number; balance: Cents }[]).map(({ days, balance }) => {
+      const { percent } = EXPECTED_LOSS.find((step) => days > step.days) ?? { percent: 0 };
+      return Math.round((balance * percent) / 100);
+    }),
+  );
+  const held = await client.query(
+    `select coalesce(sum(credit - debit), 0)::bigint as amount
+     from company.entry_lines where account = 'allowance'`,
+  );
+  const change = target - held.rows[0].amount;
+  if (change === 0) return;
+  const [up, down] =
+    change > 0 ? (["badDebt", "allowance"] as const) : (["allowance", "badDebt"] as const);
+  await postEntry(
+    client,
+    {
+      date: today,
+      description: `Expected losses at ${formatDate(today, { year: true })}`,
+      lines: [debit(up, Math.abs(change)), credit(down, Math.abs(change))],
+    },
+    { type: "allowance", id: today },
+  );
 }
 
 export interface UsageDay {

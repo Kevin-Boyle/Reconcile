@@ -31,7 +31,7 @@ import {
 export interface Charge {
   lineId: string;
   description: string;
-  kind: "recurring" | "usage" | "credit";
+  kind: "recurring" | "usage" | "credit" | "late charge";
   period: Period | null;
   amount: Cents;
   /** Shows how the amount was calculated, in words that a customer can check. */

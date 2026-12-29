@@ -195,6 +195,9 @@ export async function requestMatch(
   if (!payment || payment.unapplied === 0) {
     return { ok: false, reason: "This payment does not need a match." };
   }
+  if (payment.customerId === null) {
+    return { ok: false, reason: "Find out who sent this payment first." };
+  }
   const open = await getOpenInvoices(pool, payment.customerId);
   const records: CashRecords = {
     payment: {

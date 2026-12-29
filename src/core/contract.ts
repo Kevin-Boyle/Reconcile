@@ -1,4 +1,5 @@
 import { addDays, addMonths, type IsoDate, parts } from "./dates";
+import type { LateChargeTerms } from "./late-charges";
 import type { Cents, Micros } from "./money";
 
 export type SegmentReason =
@@ -48,6 +49,8 @@ export interface Contract {
   recurring: RecurringLine[];
   usage: UsageLine[];
   promoCredit: Cents;
+  /** Without this clause, a late invoice earns no interest. */
+  lateCharge?: LateChargeTerms;
   /** The first billing date that can use the credit. Without it, every invoice can. */
   promoCreditFrom?: IsoDate;
 }

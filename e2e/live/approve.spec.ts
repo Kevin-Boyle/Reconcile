@@ -158,3 +158,28 @@ test("the account owner corrects a meter error and issues the invoice", async ({
   await page.goto("/checks");
   await expect(page.getByText("Failed:")).toHaveCount(0);
 });
+
+test("a dispute becomes a credit memo that the controller approves", async ({ browser }) => {
+  const page = await visitor(browser, "dispute");
+  await page.getByRole("link", { name: "Simulator" }).click();
+  await page.getByRole("button", { name: "Send: Dispute an invoice" }).click();
+  await page.getByRole("link", { name: "Open the invoice" }).click();
+  await page.getByRole("button", { name: "Accept the dispute" }).click();
+  await expect(page.getByRole("heading", { name: /Credit memo of/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Approve" })).toBeDisabled();
+  await page.getByLabel("Role").selectOption({ label: "Controller" });
+  await page.getByRole("button", { name: "Approve" }).click();
+  await expect(page.getByText(/^Ledger entry/)).toBeVisible();
+  await expect(page.getByRole("row", { name: /Usage revenue/ })).toBeVisible();
+});
+
+test("a payment from an unknown company finds its customer", async ({ browser }) => {
+  const page = await visitor(browser, "stranger");
+  await page.getByRole("link", { name: "Simulator" }).click();
+  await page.getByRole("button", { name: "Send: Pay from an unknown company" }).click();
+  await page.getByRole("link", { name: "Open the payment" }).click();
+  await page.getByRole("button", { name: "Record the sender" }).click();
+  await expect(page.getByText(/Posted as JE-\d+/)).toBeVisible();
+  await page.goto("/checks");
+  await expect(page.getByText("Failed:")).toHaveCount(0);
+});

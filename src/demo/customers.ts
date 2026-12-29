@@ -25,6 +25,8 @@ export interface DemoCustomer {
 
 const SEAT_PRICE = 40;
 const MONTHS = 36;
+/** 1.5% a month, stored as a yearly rate. */
+const LATE_CHARGE = { annualRateBps: 1800, graceDays: 5 };
 
 /** Splits a monthly fee into a platform fee and seats at a fixed price. */
 function make(
@@ -82,6 +84,8 @@ function make(
       alignment: start.endsWith("-01") ? "calendar" : "anniversary",
       netDays: options.terms ?? 30,
       promoCredit: 0,
+      // A customer that pays in batches agreed no late charge clause.
+      ...(habit !== "in batches" && { lateCharge: LATE_CHARGE }),
       recurring,
       usage: options.usage
         ? [{ id: "api", name: "API calls", allowance: 1_000_000, overagePrice: unitPrice(0.004) }]

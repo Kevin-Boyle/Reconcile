@@ -112,7 +112,7 @@ create table invoices (
 create table invoice_lines (
   invoice_number text not null references invoices,
   line_number int not null,
-  kind text not null check (kind in ('recurring', 'usage', 'credit')),
+  kind text not null check (kind in ('recurring', 'usage', 'credit', 'late charge')),
   amount bigint not null,
   -- The period, the description and the working, as they were on the day of issue.
   charge jsonb not null,
@@ -144,7 +144,8 @@ create table usage_months (
 
 create table payments (
   id text primary key,
-  customer_id bigint not null references customers,
+  -- This is empty until a person finds out who sent the money.
+  customer_id bigint references customers,
   received date not null,
   amount bigint not null check (amount > 0),
   memo text not null,
@@ -163,6 +164,62 @@ create table applications (
   primary key (payment_id, invoice_number)
 );
 
+-- A customer says that part of an invoice is wrong. Interest stops on that amount.
+create table disputes (
+  id uuid primary key default gen_random_uuid(),
+  invoice_number text not null references invoices,
+  line_number int not null,
+  amount bigint not null check (amount > 0),
+  reason text not null,
+  opened date not null,
+  -- An accepted dispute stays accepted until its credit memo is decided.
+  status text not null default 'open' check (status in ('open', 'accepted', 'closed')),
+  closed date,
+  check ((status = 'closed') = (closed is not null)),
+  foreign key (invoice_number, line_number) references invoice_lines
+);
+create unique index one_dispute on disputes (invoice_number) where status <> 'closed';
+
+-- A change to what a customer owes, or money sent back. A person prepares it and
+-- another role approves it.
+create table adjustments (
+  id uuid primary key default gen_random_uuid(),
+  kind text not null check (kind in ('credit memo', 'waiver', 'refund', 'write-off')),
+  customer_id bigint references customers,
+  invoice_number text references invoices,
+  line_number int,
+  payment_id text references payments,
+  dispute_id uuid references disputes,
+  amount bigint not null check (amount > 0),
+  reason text not null,
+  status text not null default 'waiting' check (status in ('waiting', 'approved', 'rejected')),
+  requested date not null,
+  decided date,
+  prepared_by int,
+  -- Each decision: the role, the visitor and the date.
+  decisions jsonb not null default '[]',
+  -- A waiver of interest that was not billed yet has no entry.
+  entry_id bigint references entries,
+  check ((invoice_number is null) <> (payment_id is null)),
+  check ((status = 'waiting') = (decided is null))
+);
+create unique index one_request_per_invoice on adjustments (invoice_number) where status = 'waiting';
+create unique index one_request_per_payment on adjustments (payment_id) where status = 'waiting';
+
+-- The interest on a late invoice that was billed or waived so far.
+create table late_charges (
+  id bigint generated always as identity primary key,
+  late_invoice text not null references invoices,
+  through date not null,
+  amount bigint not null check (amount > 0),
+  billed_on text references invoices,
+  waived_by uuid references adjustments,
+  check ((billed_on is null) <> (waived_by is null))
+);
+create index late_charges_by_invoice on late_charges (late_invoice);
+create index adjustments_by_invoice on adjustments (invoice_number);
+create index adjustments_by_payment on adjustments (payment_id);
+
 create index entries_by_contract on entries (contract_id);
 create index applications_by_invoice on applications (invoice_number);
 create index invoices_by_customer on invoices (customer_id);
@@ -173,12 +230,20 @@ create view invoice_balances as
 select i.*, i.amount - (
   select coalesce(sum(a.amount + a.fee), 0)::bigint from applications a
   where a.invoice_number = i.number
+) - (
+  -- A refund returns money for an invoice that was paid before it was reduced.
+  select coalesce(sum(case kind when 'refund' then -d.amount else d.amount end), 0)::bigint
+  from adjustments d
+  where d.invoice_number = i.number and d.status = 'approved' and d.entry_id is not null
 ) as balance
 from invoices i;
 
 create view payment_balances as
 select p.*, p.amount - (
   select coalesce(sum(a.amount), 0)::bigint from applications a where a.payment_id = p.id
+) - (
+  select coalesce(sum(d.amount), 0)::bigint from adjustments d
+  where d.payment_id = p.id and d.status = 'approved'
 ) as unapplied
 from payments p;
 
@@ -309,6 +374,8 @@ do $$ begin
     grant update on company.clock, company.counters, company.agent_runs, company.proposals,
       company.planned_payments, company.usage_events, company.usage_months,
       company.invoice_drafts, company.day_checks to reconcile_web;
+    grant update on company.adjustments, company.disputes to reconcile_web;
+    grant update (customer_id) on company.payments to reconcile_web;
     grant delete on company.planned_payments to reconcile_web;
   end if;
 end $$;

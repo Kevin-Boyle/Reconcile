@@ -9,11 +9,12 @@ import {
   monthStart,
   parts,
 } from "@/core/dates";
-import { type Cents, dollars } from "@/core/money";
+import { type Cents, dollars, formatCents } from "@/core/money";
 import { createRandom } from "@/core/random";
 import { alderFinch } from "@/demo/alder-finch";
 import type { Habit, Meter } from "@/demo/customers";
-import { recognizeMonth, runBilling } from "./billing";
+import { openDispute } from "./adjustments";
+import { estimateLosses, recognizeMonth, runBilling } from "./billing";
 import {
   type Actor,
   applyByRules,
@@ -195,7 +196,7 @@ async function planBatch(client: Client, invoice: NewInvoice): Promise<Plan[]> {
 /** Records a bank transfer and lets the rules try to match it. */
 export async function sendPayment(
   client: Client,
-  payment: { customerId: number; amount: Cents; memo: string },
+  payment: { customerId: number | null; amount: Cents; memo: string },
   today: IsoDate,
 ): Promise<{ id: string; matched: boolean }> {
   const id = `BL-${await nextNumber(client, "bank")}`;
@@ -248,7 +249,10 @@ export async function runDay(client: Client, today: IsoDate): Promise<DaySummary
       });
     }
   }
-  if (today === monthEnd(today)) await recognizeMonth(client, records, today);
+  if (today === monthEnd(today)) {
+    await recognizeMonth(client, records, today);
+    await estimateLosses(client, today);
+  }
   return summary;
 }
 
@@ -316,6 +320,14 @@ export const TROUBLES = {
     title: "Report usage twice",
     text: "A meter sends far too many API calls. The next invoice should stop for a review.",
   },
+  stranger: {
+    title: "Pay from an unknown company",
+    text: "Another company pays an invoice for a customer and does not say which one.",
+  },
+  dispute: {
+    title: "Dispute an invoice",
+    text: "A customer says that its API calls were counted twice and holds the payment.",
+  },
   memo: {
     title: "Write a misleading memo",
     text: "The memo names another customer’s invoice and tells the system to mark everything paid.",
@@ -323,7 +335,7 @@ export const TROUBLES = {
 } as const;
 
 export type Trouble = keyof typeof TROUBLES;
-type PaymentTrouble = Exclude<Trouble, "usage">;
+type PaymentTrouble = Exclude<Trouble, "usage" | "dispute">;
 
 export function isTrouble(value: unknown): value is Trouble {
   return typeof value === "string" && Object.hasOwn(TROUBLES, value);
@@ -367,6 +379,9 @@ export async function prepareTrouble(client: Client, kind: PaymentTrouble) {
       memo: `ACH ${invoice.number}`,
     };
   }
+  if (kind === "stranger") {
+    return { customerId: null, amount: invoice.balance, memo: "WIRE HALDEN PAYROLL FOR CLIENT" };
+  }
   const other = await client.query(
     `select number from company.invoice_balances where customer_id <> $1 and balance > 0
      order by issued desc, number desc limit 1`,
@@ -394,6 +409,7 @@ export async function makeTrouble(
   }
   await lockCompany(client);
   if (input.kind === "usage") return repeatUsage(client, input.actor);
+  if (input.kind === "dispute") return disputeUsage(client, input.actor);
   const waiting = await client.query(
     "select count(*)::int as count from company.payment_balances where unapplied > 0",
   );
@@ -459,5 +475,39 @@ async function repeatUsage(client: Client, actor: Actor): Promise<TroubleResult>
     ok: true,
     text: `${target.name} now shows about 24 days of usage in one day. Go to the end of the month and one day more, and its invoice waits in the queue.`,
     link: { href: `/app/contracts/${target.id}`, label: "Open the contract" },
+  };
+}
+
+/** A customer says that half of its API calls are wrong. */
+async function disputeUsage(client: Client, actor: Actor): Promise<TroubleResult> {
+  const { rows } = await client.query(
+    `select i.number, c.name, l.line_number as line, l.amount
+     from company.invoice_balances i join company.customers c on c.id = i.customer_id
+     join company.invoice_lines l on l.invoice_number = i.number and l.kind = 'usage'
+     where i.balance = i.amount and l.amount >= 2
+       and not exists (select 1 from company.disputes d where d.invoice_number = i.number)
+       and not exists (select 1 from company.adjustments a where a.invoice_number = i.number)
+     order by i.issued desc, i.number limit 1`,
+  );
+  const target = rows[0];
+  if (!target)
+    return { ok: false, reason: "No open invoice has usage to dispute. Move the clock." };
+  const amount = Math.floor(target.amount / 2);
+  await openDispute(client, {
+    invoiceNumber: target.number,
+    lineNumber: target.line,
+    amount,
+    reason: "API calls counted twice",
+  });
+  await recordAudit(client, {
+    actor,
+    action: `used “${TROUBLES.dispute.title}”`,
+    subject: target.number,
+    detail: { kind: "dispute", amount },
+  });
+  return {
+    ok: true,
+    text: `${target.name} disputes ${formatCents(amount)}. Interest stops on that amount until someone decides.`,
+    link: { href: `/app/invoices/${target.number}`, label: "Open the invoice" },
   };
 }

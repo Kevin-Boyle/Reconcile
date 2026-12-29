@@ -9,7 +9,8 @@ import type { Role } from "./roles";
 
 export interface PaymentRecord {
   id: string;
-  customerId: number;
+  /** This is null if nobody knows who sent the money. */
+  customerId: number | null;
   customer: string;
   received: IsoDate;
   amount: Cents;
@@ -31,8 +32,8 @@ export async function getToday(db: Db): Promise<IsoDate> {
 
 export async function getPayment(db: Db, id: string): Promise<PaymentRecord | null> {
   const { rows } = await db.query(
-    `select p.*, c.name as customer from company.payment_balances p
-     join company.customers c on c.id = p.customer_id where p.id = $1`,
+    `select p.*, coalesce(c.name, 'an unknown sender') as customer from company.payment_balances p
+     left join company.customers c on c.id = p.customer_id where p.id = $1`,
     [id],
   );
   const row = rows[0];
@@ -48,7 +49,7 @@ export async function getPayment(db: Db, id: string): Promise<PaymentRecord | nu
   };
 }
 
-export async function getOpenInvoices(db: Db, customerId: number): Promise<OpenInvoice[]> {
+export async function getOpenInvoices(db: Db, customerId: number | null): Promise<OpenInvoice[]> {
   const { rows } = await db.query(
     `select number, issued, due, balance from company.invoice_balances
      where customer_id = $1 and balance > 0 order by issued, number`,
@@ -59,7 +60,7 @@ export async function getOpenInvoices(db: Db, customerId: number): Promise<OpenI
 
 export async function getEarlierPayments(
   db: Db,
-  customerId: number,
+  customerId: number | null,
   limit = 12,
 ): Promise<EarlierPayment[]> {
   const { rows } = await db.query(
@@ -148,7 +149,13 @@ export async function issueServiceInvoice(
 /** Records a bank transfer. The money stays in unapplied cash until it is matched. */
 export async function receivePayment(
   client: Client,
-  payment: { id: string; customerId: number; received: IsoDate; amount: Cents; memo: string },
+  payment: {
+    id: string;
+    customerId: number | null;
+    received: IsoDate;
+    amount: Cents;
+    memo: string;
+  },
 ): Promise<void> {
   await client.query(
     `insert into company.payments
@@ -198,6 +205,7 @@ export async function applyPayment(
 export async function applyByRules(client: Client, id: string, date: IsoDate): Promise<boolean> {
   const payment = await getPayment(client, id);
   if (!payment) throw new Error("The payment does not exist.");
+  if (payment.customerId === null) return false;
   const open = await getOpenInvoices(client, payment.customerId);
   const match = matchPayment({ amount: payment.unapplied, memo: payment.memo }, open);
   if (match.kind !== "applied") return false;
