@@ -8,6 +8,20 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: reconcile
+          POSTGRES_PASSWORD: reconcile
+          POSTGRES_DB: reconcile_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U reconcile" --health-interval 2s
+          --health-timeout 5s --health-retries 15
+    env:
+      # This database exists only while the job runs.
+      TEST_DATABASE_URL: postgres://reconcile:reconcile@localhost:5432/reconcile_test
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
@@ -17,7 +31,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
+      - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build:tour
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm e2e
+      - run: pnpm build
+      - run: pnpm e2e:live

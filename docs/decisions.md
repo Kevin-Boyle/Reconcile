@@ -33,3 +33,19 @@ The test payments show one weakness. A second payment for an invoice that is alr
 ## The tour is a static site
 
 The tour builds without a server, so it can be published with a portfolio site and still works when the live version is down. Files that need a server end in `.server.ts` or `.server.tsx`, and the tour build leaves them out.
+
+## The database also refuses bad entries
+
+The posting code checks each entry, and PostgreSQL checks it again when the transaction commits. An entry that does not balance, changes a posted line or falls in a closed month is refused, even if the code has a fault.
+
+## An approval is for the records the person saw
+
+A proposal stores a digest of the payment and invoices the agent read. At approval, the server locks those records and calculates the digest again. If they changed, it refuses and asks for a new proposal. If two people approve together, the second one sees that the payment is already matched.
+
+## The server works out who may approve
+
+The role menu changes the visitor's role in the database, and the server checks that role again at approval. The disabled button only explains the rule.
+
+## Other visitors see a number, not a name
+
+Google gives a name and an email address. The sign-in tables keep them, and other visitors see only a label such as Visitor 12.

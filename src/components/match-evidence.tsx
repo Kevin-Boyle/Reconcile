@@ -24,21 +24,25 @@ export function MatchEvidence(props: {
   open: OpenInvoice[];
   history: PastPaymentRow[];
   today: IsoDate;
-  runHref: string;
+  /** The page that shows the agent run, if there was one. */
+  runHref: string | null;
+  note?: string | null;
 }) {
   return (
     <Panel className="flex flex-col gap-4 overflow-hidden pt-5">
       <div className="px-5 sm:px-6">
         <PanelTitle>Evidence</PanelTitle>
         <p className="mt-1.5">{props.summary}</p>
-        <ul className="mt-4 divide-y divide-line border-line border-y">
-          {props.evidence.map((item) => (
-            <li key={item.text} className="py-3">
-              <div>{item.text}</div>
-              <div className="text-[13px] text-muted">{item.source}</div>
-            </li>
-          ))}
-        </ul>
+        {props.evidence.length > 0 && (
+          <ul className="mt-4 divide-y divide-line border-line border-y">
+            {props.evidence.map((item) => (
+              <li key={item.text} className="py-3">
+                <div>{item.text}</div>
+                <div className="text-[13px] text-muted">{item.source}</div>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
       <div>
         <h3 className="px-5 pb-1.5 text-[13.5px] font-semibold sm:px-6">Open invoices</h3>
@@ -99,10 +103,12 @@ export function MatchEvidence(props: {
           </div>
         </details>
       </div>
-      <div className="flex flex-wrap justify-between gap-2 border-line border-t px-5 py-3.5 text-[13.5px] sm:px-6">
-        <span className="text-muted">Prepared by the cash matching agent</span>
-        <Link href={props.runHref}>See every step it took</Link>
-      </div>
+      {props.runHref && (
+        <div className="flex flex-wrap justify-between gap-2 border-line border-t px-5 py-3.5 text-[13.5px] sm:px-6">
+          <span className="text-muted">{props.note ?? "Prepared by the cash matching agent"}</span>
+          <Link href={props.runHref}>See every step it took</Link>
+        </div>
+      )}
     </Panel>
   );
 }
