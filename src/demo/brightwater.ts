@@ -11,6 +11,7 @@ export const brightwater: Contract = {
   alignment: "calendar",
   netDays: 45,
   promoCredit: dollars(500),
+  promoCreditFrom: "2026-07-01",
   recurring: [
     {
       id: "platform",

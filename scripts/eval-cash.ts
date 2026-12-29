@@ -9,6 +9,7 @@ import { PROMPT_VERSION, runCashMatching } from "../src/agents/cash-matching";
 import { addTotals, costMicros, MODELS, type ModelId, NO_USAGE } from "../src/agents/models";
 import { matchPayment } from "../src/core/matching";
 import { type Answer, generateCashCases, type Outcome, score } from "../src/eval/cash-cases";
+import { requireSecret } from "../src/server/secrets";
 
 const { values } = parseArgs({
   options: { model: { type: "string" }, cases: { type: "string", default: "5" } },
@@ -27,7 +28,7 @@ const cases = all.filter(
   (_, i) => Math.floor((i * count) / all.length) !== Math.floor(((i - 1) * count) / all.length),
 );
 
-const client = new Anthropic();
+const client = new Anthropic({ apiKey: requireSecret("ANTHROPIC_API_KEY") });
 const results: { id: number; outcome: Outcome; by: "rules" | "agent"; result: Answer }[] = [];
 let usage = NO_USAGE;
 let failed = 0;

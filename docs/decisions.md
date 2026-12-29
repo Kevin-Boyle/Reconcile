@@ -61,3 +61,15 @@ Every change takes the same lock first. A clock move, an approval and a new paym
 ## A person can accept a small bank fee
 
 If the memo names one invoice and the payment is short by $25 or less, a person can match it. The difference goes to processing fees. The rules do not do this by themselves yet, although the plan allows it, because the test scores in the tour measure the stricter rules.
+
+## Secrets come from the Keychain or from files
+
+A program can print its environment by accident, and every child process inherits it. The app therefore reads its secrets from the macOS Keychain, or from files in a container, and ignores a secret that it finds in the environment. See `docs/security.md`.
+
+## The web server has its own database role
+
+The web role can add entries but cannot change, delete or empty them, and it cannot change a table. The nightly reset uses the owner role in a separate process.
+
+## Usage closes with its month
+
+The last day of a month freezes its usage. A meter report that arrives later is refused, and a check compares each closed month with the metered calls. Billing late usage on the next invoice is not built.

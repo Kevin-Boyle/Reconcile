@@ -14,3 +14,13 @@ create table if not exists agent_usage (
   cost_micros bigint not null default 0,
   primary key (user_id, day)
 );
+
+-- The web app connects with a role of its own. It cannot drop a table or switch off
+-- a trigger, so a fault in the app cannot get around the rules in this file.
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'reconcile_web') then
+    grant select, insert, update, delete on "user", session, account, verification to reconcile_web;
+    grant select, insert, update on visitors, agent_usage to reconcile_web;
+    grant usage on all sequences in schema public to reconcile_web;
+  end if;
+end $$;

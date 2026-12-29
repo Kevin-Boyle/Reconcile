@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { addDays, type IsoDate } from "@/core/dates";
 import { alderFinch } from "@/demo/alder-finch";
 import { demoCustomers } from "@/demo/customers";
-import { applyByRules, issueInvoice, lockCompany, receivePayment } from "./cash";
+import { applyByRules, issueServiceInvoice, lockCompany, receivePayment } from "./cash";
 import type { Client } from "./db";
 import { FIRST_INVOICE } from "./ledger";
 import { FIRST_DAY, prepareTrouble, recordChecks, runDay, sendPayment } from "./simulator";
@@ -15,37 +15,41 @@ const HISTORY_STARTS: IsoDate = "2025-03-01";
  * and the same posting code as the live app, so the starting books balance for
  * the same reason that later ones do.
  */
-export async function resetCompany(
-  client: Client,
-  /** Tests use a later date, because less history is faster to build. */
-  historyStarts = HISTORY_STARTS,
-): Promise<void> {
+export async function resetCompany(client: Client): Promise<void> {
   await lockCompany(client);
   await client.query(await readFile(join(process.cwd(), "db/schema.sql"), "utf8"));
   await client.query("insert into company.clock (today) values ($1)", [FIRST_DAY]);
   await client.query(
-    "insert into company.counters values ('entry', 1000), ('invoice', $1), ('bank', 7000)",
+    "insert into company.counters values ('entry', 1000), ('invoice', $1), ('bank', 7000), ('purchase order', 9000)",
     [FIRST_INVOICE],
   );
   const customerId = await addCustomer(client, alderFinch.customer);
-  for (const customer of demoCustomers) {
-    await client.query(
-      `insert into company.simulated_customers
-         (customer_id, habit, monthly_fee, bill_day, terms, starts)
-       values ($1, $2, $3, $4, $5, $6)`,
-      [
-        await addCustomer(client, customer.name),
-        customer.habit,
-        customer.monthlyFee,
-        customer.billDay,
-        customer.terms,
-        customer.starts,
-      ],
-    );
+  for (const { contract, habit, meter, purchaseOrders } of demoCustomers) {
+    const id = await addCustomer(client, contract.customer);
+    await client.query("insert into company.simulated_customers values ($1, $2, $3)", [
+      id,
+      habit,
+      meter ? JSON.stringify(meter) : null,
+    ]);
+    await client.query("insert into company.contracts values ($1, $2, $3, $4)", [
+      contract.id,
+      id,
+      JSON.stringify(contract),
+      purchaseOrders !== undefined,
+    ]);
+    for (const order of purchaseOrders ?? []) {
+      await client.query("insert into company.purchase_orders values ($1, $2, $3, $4, $5)", [
+        order.number,
+        contract.id,
+        order.value,
+        order.starts,
+        order.ends,
+      ]);
+    }
   }
 
   const tour = tourEvents(client, customerId);
-  for (let day = historyStarts; day <= FIRST_DAY; day = addDays(day, 1)) {
+  for (let day = HISTORY_STARTS; day <= FIRST_DAY; day = addDays(day, 1)) {
     await runDay(client, day);
     for (const run of tour.get(day) ?? []) await run();
   }
@@ -99,7 +103,7 @@ function tourEvents(client: Client, customerId: number): Map<IsoDate, (() => Pro
     ...alderFinch.openInvoices,
   ]) {
     add(invoice.issued, () =>
-      issueInvoice(client, { ...invoice, customerId, amount: invoice.balance }),
+      issueServiceInvoice(client, { ...invoice, customerId, amount: invoice.balance }),
     );
   }
   alderFinch.history.forEach(({ paid, received, amount }, i) => {

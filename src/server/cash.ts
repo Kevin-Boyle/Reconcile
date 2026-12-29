@@ -120,17 +120,16 @@ export async function lockCompany(client: Client): Promise<void> {
   await client.query("select pg_advisory_xact_lock(hashtext('company'))");
 }
 
-/** Records an invoice from a flat fee. The full billing run replaces this in a later phase. */
-export async function issueInvoice(
+/** Records an invoice for one-time work with no contract. It is earned when it is issued. */
+export async function issueServiceInvoice(
   client: Client,
   invoice: { number: string; customerId: number; issued: IsoDate; due: IsoDate; amount: Cents },
-  source = "seed",
 ): Promise<void> {
   await client.query(
     `insert into company.invoices
        (number, customer_id, issued, due, amount, source_system, source_id)
-     values ($1, $2, $3, $4, $5, $6, $1)`,
-    [invoice.number, invoice.customerId, invoice.issued, invoice.due, invoice.amount, source],
+     values ($1, $2, $3, $4, $5, 'seed', $1)`,
+    [invoice.number, invoice.customerId, invoice.issued, invoice.due, invoice.amount],
   );
   await postEntry(
     client,
@@ -139,7 +138,7 @@ export async function issueInvoice(
       description: `Issue ${invoice.number}`,
       lines: [
         debit("receivable", invoice.amount, invoice.number),
-        credit("deferred", invoice.amount, invoice.number),
+        credit("serviceRevenue", invoice.amount, invoice.number),
       ],
     },
     { type: "invoice", id: invoice.number },

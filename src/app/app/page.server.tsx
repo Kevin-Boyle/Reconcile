@@ -3,6 +3,8 @@ import Link from "next/link";
 import { PageHeader, Panel, PanelTitle, RowHead, Table, Tag, Td, Th } from "@/components/ui";
 import { formatDate } from "@/core/dates";
 import { formatCents } from "@/core/money";
+import { requireVisitor } from "@/server/auth";
+import { listDrafts } from "@/server/billing";
 import { getPool } from "@/server/db";
 import { getActivity, getQueue } from "@/server/queue";
 import { isRole, ROLES } from "@/server/roles";
@@ -10,18 +12,25 @@ import { isRole, ROLES } from "@/server/roles";
 export const metadata: Metadata = { title: "Queue" };
 
 export default async function QueuePage() {
+  // Each page checks the sign-in itself. Next.js can send a page without its layout.
+  await requireVisitor();
   const pool = getPool();
-  const [items, activity] = await Promise.all([getQueue(pool), getActivity(pool)]);
+  const [items, drafts, activity] = await Promise.all([
+    getQueue(pool),
+    listDrafts(pool),
+    getActivity(pool),
+  ]);
+  const count = items.length + drafts.length;
   return (
     <>
       <PageHeader title="Queue">
-        {items.length === 0
+        {count === 0
           ? "Nothing is waiting for a decision."
-          : `${items.length === 1 ? "One payment needs" : `${items.length} payments need`} a decision. The rules matched the rest.`}
+          : `${count === 1 ? "One item needs" : `${count} items need`} a decision. The rules handled the rest.`}
       </PageHeader>
-      {items.length === 0 ? (
+      {count === 0 ? (
         <Panel className="px-5 py-6 sm:px-6">
-          <PanelTitle>All payments are matched</PanelTitle>
+          <PanelTitle>All the work is done</PanelTitle>
           <p className="mt-1 text-muted">
             New work arrives when you move the clock in the{" "}
             <Link href="/app/simulator">simulator</Link>.
@@ -29,16 +38,32 @@ export default async function QueuePage() {
         </Panel>
       ) : (
         <Panel className="overflow-hidden">
-          <Table label="Payments waiting for a decision">
+          <Table label="Work waiting for a decision">
             <thead>
               <tr>
                 <Th>Item</Th>
                 <Th>Status</Th>
-                <Th className="hidden sm:table-cell">Received</Th>
+                <Th className="hidden sm:table-cell">Date</Th>
                 <Th right>Amount</Th>
               </tr>
             </thead>
             <tbody>
+              {drafts.map((draft) => (
+                <tr key={draft.id}>
+                  <RowHead>
+                    <Link href={`/app/drafts/${draft.id}`} className="font-medium">
+                      Review an invoice for {draft.draft.customer}
+                    </Link>
+                  </RowHead>
+                  <Td>
+                    <Tag tone="warn">
+                      {draft.reason === "usage" ? "Unusual usage" : "No purchase order"}
+                    </Tag>
+                  </Td>
+                  <Td className="hidden sm:table-cell">{formatDate(draft.billingDate)}</Td>
+                  <Td right>{formatCents(draft.draft.total)}</Td>
+                </tr>
+              ))}
               {items.map((item) => (
                 <tr key={item.paymentId}>
                   <RowHead>

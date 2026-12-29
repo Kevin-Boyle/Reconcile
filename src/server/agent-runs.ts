@@ -19,16 +19,25 @@ import {
   lockCompany,
   recordAudit,
 } from "./cash";
+import { numberSetting } from "./config";
 import { type Client, getPool, transaction } from "./db";
+import { getSecret, requireSecret } from "./secrets";
 
-const RUNS_PER_VISITOR = Number(process.env.AGENT_RUNS_PER_VISITOR ?? 10);
-const DAILY_LIMIT_MICROS = Number(process.env.AGENT_DAILY_LIMIT_USD ?? 5) * 1_000_000;
+const RUNS_PER_VISITOR = numberSetting("AGENT_RUNS_PER_VISITOR", 10);
+const DAILY_LIMIT_MICROS = numberSetting("AGENT_DAILY_LIMIT_USD", 5) * 1_000_000;
+
+/**
+ * The most that one run is expected to cost, in millionths of a dollar. The daily
+ * limit counts this amount from the start. The real cost replaces it at the end. If
+ * a run fails, its cost is not known, so this amount stays.
+ */
+const RUN_RESERVE_MICROS = 500_000;
 
 export type RunResult = { ok: true; runId: string } | { ok: false; reason: string };
 
 /** Tells if a live run is possible, and counts it against the visitor's limit. */
 async function reserveLiveRun(userId: string): Promise<boolean> {
-  if (!process.env.ANTHROPIC_API_KEY) return false;
+  if (!getSecret("ANTHROPIC_API_KEY")) return false;
   return transaction(async (client) => {
     // One lock for all visitors, so two requests cannot both take the last run.
     await client.query("select pg_advisory_xact_lock(hashtext('agent_usage'))");
@@ -38,11 +47,13 @@ async function reserveLiveRun(userId: string): Promise<boolean> {
        from public.agent_usage where day = current_date`,
       [userId],
     );
-    if (rows[0].cost >= DAILY_LIMIT_MICROS || rows[0].runs >= RUNS_PER_VISITOR) return false;
+    const isOverLimit = rows[0].cost + RUN_RESERVE_MICROS > DAILY_LIMIT_MICROS;
+    if (isOverLimit || rows[0].runs >= RUNS_PER_VISITOR) return false;
     await client.query(
-      `insert into public.agent_usage (user_id, day, runs) values ($1, current_date, 1)
-       on conflict (user_id, day) do update set runs = public.agent_usage.runs + 1`,
-      [userId],
+      `insert into public.agent_usage (user_id, day, runs, cost_micros) values ($1, current_date, 1, $2)
+       on conflict (user_id, day) do update set runs = public.agent_usage.runs + 1,
+         cost_micros = public.agent_usage.cost_micros + $2`,
+      [userId, RUN_RESERVE_MICROS],
     );
     return true;
   });
@@ -220,12 +231,16 @@ export async function requestMatch(
          where id = $1`,
         [runId, DEFAULT_MODEL, PROMPT_VERSION],
       );
-      const client = new Anthropic({ timeout: 90_000, maxRetries: 1 });
+      const client = new Anthropic({
+        apiKey: requireSecret("ANTHROPIC_API_KEY"),
+        timeout: 90_000,
+        maxRetries: 1,
+      });
       run = await runCashMatching(client, DEFAULT_MODEL, records);
       await pool.query(
         `update public.agent_usage set cost_micros = cost_micros + $2
          where user_id = $1 and day = current_date`,
-        [user.id, costMicros(DEFAULT_MODEL, run.usage)],
+        [user.id, costMicros(DEFAULT_MODEL, run.usage) - RUN_RESERVE_MICROS],
       );
     } else {
       run = exampleRun(records);

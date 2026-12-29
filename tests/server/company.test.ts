@@ -1,20 +1,20 @@
 import type { PoolClient } from "pg";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { credit, debit } from "@/core/ledger";
 import { alderFinch } from "@/demo/alder-finch";
 import { requestMatch } from "@/server/agent-runs";
-import { type Actor, approveMatch, issueInvoice, rejectMatch } from "@/server/cash";
+import { type Actor, approveMatch, issueServiceInvoice, rejectMatch } from "@/server/cash";
+import { checkBooksNow } from "@/server/checks";
 import { getPool, transaction } from "@/server/db";
-import { checkBooks, listEntries, postEntry } from "@/server/ledger";
+import { listEntries, postEntry } from "@/server/ledger";
 import { getActivity, getLastProposal, getQueue } from "@/server/queue";
 import { resetCompany } from "@/server/seed";
+import { restoreStart, saveStart } from "./start";
 
 const specialist: Actor = { visitorNumber: 12, role: "billing_specialist" };
 const user = { id: "nobody", actor: specialist };
 const PAYMENT = alderFinch.bankLine;
 const OLDEST = ["INV-1042", "INV-1051", "INV-1058"];
-
-vi.stubEnv("ANTHROPIC_API_KEY", "");
 
 /** Asks for a proposal and gives its id. */
 async function propose(): Promise<string> {
@@ -26,10 +26,11 @@ async function propose(): Promise<string> {
 const approve = (proposalId: string, invoices = OLDEST, actor = specialist) =>
   transaction((client) => approveMatch(client, { proposalId, invoices, actor }));
 
-const booksPass = async () => (await checkBooks(getPool())).every((check) => check.passed);
+const booksPass = async () => (await checkBooksNow()).every((check) => check.passed);
 
-describe.skipIf(!process.env.DATABASE_URL)("the demo company", () => {
-  beforeEach(() => transaction((client) => resetCompany(client, "2026-01-01")));
+describe.skipIf(!process.env.TEST_DATABASE_URL)("the demo company", () => {
+  beforeAll(saveStart, 30_000);
+  beforeEach(restoreStart);
   afterAll(() => getPool().end());
 
   it("starts with balanced books and three payments to match", async () => {
@@ -43,7 +44,7 @@ describe.skipIf(!process.env.DATABASE_URL)("the demo company", () => {
 
   it("is the same after each reset", async () => {
     const first = await listEntries(getPool(), { limit: 500 });
-    await transaction((client) => resetCompany(client, "2026-01-01"));
+    await transaction((client) => resetCompany(client));
     expect(await listEntries(getPool(), { limit: 500 })).toEqual(first);
   });
 
@@ -84,7 +85,7 @@ describe.skipIf(!process.env.DATABASE_URL)("the demo company", () => {
   it("refuses an approval if the invoices changed after the proposal", async () => {
     const id = await propose();
     await transaction((client) =>
-      issueInvoice(client, {
+      issueServiceInvoice(client, {
         number: "INV-1064",
         customerId: 1,
         issued: "2026-08-12",

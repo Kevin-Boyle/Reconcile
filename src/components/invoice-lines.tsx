@@ -7,7 +7,7 @@ import { formatCents } from "@/core/money";
 import { cx, Panel, PanelTitle, RowHead, Table, Td, Th } from "./ui";
 
 /** Shows the invoice lines. Each line opens to show how its amount was calculated. */
-export function InvoiceLines({ invoice }: { invoice: InvoiceDraft }) {
+export function InvoiceLines({ invoice }: { invoice: Pick<InvoiceDraft, "charges" | "total"> }) {
   const [open, setOpen] = useState<readonly number[]>([1]);
   const toggle = (i: number) =>
     setOpen(open.includes(i) ? open.filter((n) => n !== i) : [...open, i]);
@@ -30,7 +30,7 @@ export function InvoiceLines({ invoice }: { invoice: InvoiceDraft }) {
             const period = charge.period && formatPeriod(charge.period.start, charge.period.end);
             return (
               <tr key={`${charge.lineId} ${charge.period?.start}`}>
-                <RowHead className="py-0">
+                <RowHead className="!py-0">
                   <button
                     type="button"
                     aria-expanded={isOpen}

@@ -21,15 +21,41 @@ create table customers (
   unique (source_system, source_id)
 );
 
+-- The terms are one document, because the billing code reads them together.
+-- A contract is not edited after it is confirmed.
+create table contracts (
+  id text primary key,
+  customer_id bigint not null references customers,
+  document jsonb not null,
+  needs_purchase_order boolean not null default false
+);
+
 -- How each invented customer behaves. The simulator reads this. The app does not.
 create table simulated_customers (
   customer_id bigint primary key references customers,
   habit text not null check (habit in ('early', 'on time', 'late', 'very late', 'in batches')),
-  monthly_fee bigint not null check (monthly_fee > 0),
-  bill_day int not null check (bill_day between 1 and 28),
-  terms int not null,
-  starts date not null
+  meter jsonb
 );
+
+create table purchase_orders (
+  number text primary key,
+  contract_id text not null references contracts,
+  value bigint not null check (value > 0),
+  starts date not null,
+  ends date not null check (ends > starts)
+);
+
+-- Usage as it arrives. The unique ID stops the same event from counting twice.
+create table usage_events (
+  event_id text primary key,
+  contract_id text not null references contracts,
+  line_id text not null,
+  day date not null,
+  quantity bigint not null check (quantity >= 0),
+  -- A person can leave out an event that came from a meter error. It stays on record.
+  excluded boolean not null default false
+);
+create index usage_by_contract on usage_events (contract_id, day);
 
 create table periods (
   month date primary key check (extract(day from month) = 1),
@@ -49,6 +75,7 @@ create table entries (
   description text not null,
   source_type text not null,
   source_id text not null,
+  contract_id text references contracts,
   created_at timestamptz not null default now(),
   -- The same source cannot be posted twice for the same reason.
   unique (source_type, source_id, description)
@@ -73,7 +100,46 @@ create table invoices (
   amount bigint not null check (amount > 0),
   source_system text not null,
   source_id text not null,
-  unique (source_system, source_id)
+  -- These are empty for work that has no contract.
+  contract_id text references contracts,
+  billing_date date,
+  credit_used bigint not null default 0,
+  purchase_order text references purchase_orders,
+  unique (source_system, source_id),
+  unique (contract_id, billing_date)
+);
+
+create table invoice_lines (
+  invoice_number text not null references invoices,
+  line_number int not null,
+  kind text not null check (kind in ('recurring', 'usage', 'credit')),
+  amount bigint not null,
+  -- The period, the description and the working, as they were on the day of issue.
+  charge jsonb not null,
+  primary key (invoice_number, line_number)
+);
+
+-- An invoice that a person must look at before it gets a number.
+create table invoice_drafts (
+  id uuid primary key default gen_random_uuid(),
+  contract_id text not null references contracts,
+  billing_date date not null,
+  reason text not null check (reason in ('usage', 'purchase order')),
+  detail text not null,
+  document jsonb not null,
+  invoice_number text references invoices,
+  unique (contract_id, billing_date)
+);
+
+-- The usage charge for each month, accrued on the last day of the month.
+create table usage_months (
+  contract_id text not null references contracts,
+  line_id text not null,
+  month date not null,
+  quantity bigint not null,
+  amount bigint not null check (amount >= 0),
+  invoice_number text references invoices,
+  primary key (contract_id, line_id, month)
 );
 
 create table payments (
@@ -97,6 +163,7 @@ create table applications (
   primary key (payment_id, invoice_number)
 );
 
+create index entries_by_contract on entries (contract_id);
 create index applications_by_invoice on applications (invoice_number);
 create index invoices_by_customer on invoices (customer_id);
 create index payments_by_customer on payments (customer_id);
@@ -125,6 +192,8 @@ create table planned_payments (
   invoices text[] not null,
   sent boolean not null default false
 );
+-- The invoices that the simulated customers have already seen.
+create table seen_invoices (number text primary key references invoices);
 create index planned_by_date on planned_payments (pay_on) where not sent;
 
 -- The result of the checks on the books after each simulated day.
@@ -229,3 +298,17 @@ end $$;
 
 create trigger entries_period before insert on entries
   for each row execute function check_period();
+
+-- The web app connects with a role of its own. It cannot drop a table or switch off
+-- a trigger, so a fault in the app cannot get around the rules in this file.
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'reconcile_web') then
+    grant usage on schema company to reconcile_web;
+    grant select, insert on all tables in schema company to reconcile_web;
+    grant usage on all sequences in schema company to reconcile_web;
+    grant update on company.clock, company.counters, company.agent_runs, company.proposals,
+      company.planned_payments, company.usage_events, company.usage_months,
+      company.invoice_drafts, company.day_checks to reconcile_web;
+    grant delete on company.planned_payments to reconcile_web;
+  end if;
+end $$;

@@ -1,10 +1,11 @@
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { addDays } from "@/core/dates";
 import { alderFinch } from "@/demo/alder-finch";
 import { requestMatch } from "@/server/agent-runs";
 import { type Actor, getOpenInvoices, getPayment, matchByHand } from "@/server/cash";
+import { checkBooksNow } from "@/server/checks";
 import { getPool, transaction } from "@/server/db";
-import { checkBooks, listEntries } from "@/server/ledger";
+import { listEntries } from "@/server/ledger";
 import { getClock, getDayChecks, getQueue } from "@/server/queue";
 import { hoursToReset, lastReset, resetIfDue } from "@/server/reset";
 import { resetCompany } from "@/server/seed";
@@ -17,10 +18,10 @@ import {
   runDay,
   type Trouble,
 } from "@/server/simulator";
+import { restoreStart, saveStart } from "./start";
 
 const actor: Actor = { visitorNumber: 12, role: "billing_specialist" };
 const auditor: Actor = { visitorNumber: 13, role: "auditor" };
-vi.stubEnv("ANTHROPIC_API_KEY", "");
 
 const move = (by: Advance, who = actor) =>
   transaction((client) => advanceClock(client, { by, actor: who }));
@@ -28,7 +29,7 @@ const trouble = (kind: Trouble, who = actor) =>
   transaction((client) => makeTrouble(client, { kind, actor: who }));
 const byHand = (paymentId: string, invoices: string[], who = actor) =>
   transaction((client) => matchByHand(client, { paymentId, invoices, actor: who }));
-const failedChecks = async () => (await checkBooks(getPool())).filter((check) => !check.passed);
+const failedChecks = async () => (await checkBooksNow()).filter((check) => !check.passed);
 
 /** Reads everything that the simulator makes. */
 async function readBooks() {
@@ -49,8 +50,9 @@ async function simulate90Days() {
   return readBooks();
 }
 
-describe.skipIf(!process.env.DATABASE_URL)("the simulator", () => {
-  beforeEach(() => transaction((client) => resetCompany(client, "2026-01-01")));
+describe.skipIf(!process.env.TEST_DATABASE_URL)("the simulator", () => {
+  beforeAll(saveStart, 30_000);
+  beforeEach(restoreStart);
   afterAll(() => getPool().end());
 
   it("gives identical books when the same 90 days run twice", async () => {
@@ -63,7 +65,6 @@ describe.skipIf(!process.env.DATABASE_URL)("the simulator", () => {
   }, 30_000);
 
   it("starts with 18 months of history that needs no work", async () => {
-    await transaction((client) => resetCompany(client));
     const { entries, payments } = await readBooks();
     expect(entries.at(-1)?.date).toBe("2025-03-01");
     expect(payments.filter((p) => p.unapplied > 0 && p.received < FIRST_DAY)).toEqual([]);
@@ -104,8 +105,8 @@ describe.skipIf(!process.env.DATABASE_URL)("the simulator", () => {
       const before = await getOpenInvoices(getPool(), 1);
       const result = await trouble(kind);
       if (!result.ok) throw new Error(result.reason);
-      expect(result.matched).toBe(false);
-      const payment = await getPayment(getPool(), result.paymentId);
+      const payment = await getPayment(getPool(), result.paymentId ?? "");
+      expect(payment?.unapplied).toBeGreaterThan(0);
       expect(payment?.unapplied).toBe(payment?.amount);
       expect(await getOpenInvoices(getPool(), 1)).toEqual(before);
       expect(await failedChecks()).toEqual([]);
@@ -116,10 +117,10 @@ describe.skipIf(!process.env.DATABASE_URL)("the simulator", () => {
   it("posts the bank fee when a person accepts a short payment", async () => {
     const result = await trouble("short");
     if (!result.ok) throw new Error(result.reason);
-    const payment = await getPayment(getPool(), result.paymentId);
+    const payment = await getPayment(getPool(), result.paymentId ?? "");
     const invoice = payment?.memo.replace("ACH ", "") ?? "";
-    expect(await byHand(result.paymentId, [invoice], auditor)).toMatchObject({ ok: false });
-    expect(await byHand(result.paymentId, [invoice])).toMatchObject({ ok: true });
+    expect(await byHand(result.paymentId ?? "", [invoice], auditor)).toMatchObject({ ok: false });
+    expect(await byHand(result.paymentId ?? "", [invoice])).toMatchObject({ ok: true });
     const [entry] = await listEntries(getPool(), { applies: result.paymentId });
     expect(entry?.lines.map((l) => [l.account, l.debit, l.credit])).toEqual([
       ["unapplied", payment?.amount, 0],
@@ -137,6 +138,20 @@ describe.skipIf(!process.env.DATABASE_URL)("the simulator", () => {
       "select number from company.invoice_balances where customer_id <> 1 and balance > 0 limit 1",
     );
     expect(await byHand(alderFinch.bankLine, [rows[0].number])).toMatchObject({ ok: false });
+  });
+
+  it("refuses more usage after the month is closed, and the checks see usage that was missed", async () => {
+    await move("month");
+    const { today } = await getClock(getPool());
+    expect(await trouble("usage")).toMatchObject({ ok: false });
+    await getPool().query(
+      `insert into company.usage_events (event_id, contract_id, line_id, day, quantity)
+       select 'missed', contract_id, line_id, $1, 5000 from company.usage_events limit 1`,
+      [today],
+    );
+    expect((await failedChecks()).map((check) => check.label)).toEqual([
+      "Each closed month counts every metered API call",
+    ]);
   });
 
   it("limits the queue, so it cannot grow without end", async () => {

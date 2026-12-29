@@ -34,8 +34,8 @@ export function ClockPanel({ movedText, disabled }: { movedText: string; disable
         {!busy && result?.ok && (
           <p>
             It is now {formatDate(result.today, { year: true })}.{" "}
-            {count(result.summary.invoices, "invoice")} issued and{" "}
-            {count(result.summary.payments, "payment")} received. The rules matched{" "}
+            {count(result.summary.invoices, "invoice")} issued, {result.summary.inReview} held for
+            review and {count(result.summary.payments, "payment")} received. The rules matched{" "}
             {result.summary.matched}, and{" "}
             <Link href="/app">
               {result.summary.payments - result.summary.matched} went to the queue
@@ -81,10 +81,7 @@ export function BreakIt(props: {
       <div role="status" className="empty:hidden">
         {!busy && result?.ok && (
           <p>
-            {result.matched
-              ? "The rules matched it, because one answer fits. "
-              : "The rules did not match it, so nothing was applied to an invoice. "}
-            <Link href={`/app/payments/${result.paymentId}`}>Open the payment</Link>
+            {result.text} <Link href={result.link.href}>{result.link.label}</Link>
           </p>
         )}
       </div>

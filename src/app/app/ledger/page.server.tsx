@@ -2,14 +2,18 @@ import type { Metadata } from "next";
 import { EntryTable } from "@/components/entry-table";
 import { PageHeader, Panel, PanelTitle, RecordId, Tick } from "@/components/ui";
 import { formatDate } from "@/core/dates";
+import { requireVisitor } from "@/server/auth";
+import { checkBooksNow } from "@/server/checks";
 import { getPool } from "@/server/db";
-import { checkBooks, listEntries } from "@/server/ledger";
+import { listEntries } from "@/server/ledger";
 
 export const metadata: Metadata = { title: "Ledger" };
 
 export default async function LedgerPage() {
+  // Each page checks the sign-in itself. Next.js can send a page without its layout.
+  await requireVisitor();
   const pool = getPool();
-  const [entries, checks] = await Promise.all([listEntries(pool), checkBooks(pool)]);
+  const [entries, checks] = await Promise.all([listEntries(pool), checkBooksNow()]);
   return (
     <>
       <PageHeader title="Ledger">

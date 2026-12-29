@@ -13,6 +13,7 @@ export const ACCOUNTS = {
   deferred: { number: "2400", name: "Deferred revenue", type: "liability" },
   revenue: { number: "4000", name: "Subscription revenue", type: "income" },
   usageRevenue: { number: "4010", name: "Usage revenue", type: "income" },
+  serviceRevenue: { number: "4020", name: "Service revenue", type: "income" },
   promoCredits: { number: "4090", name: "Promotional credits", type: "income" },
   lateCharges: { number: "4200", name: "Late charge income", type: "income" },
   processingFees: { number: "6100", name: "Processing fees", type: "expense" },
@@ -97,6 +98,31 @@ export function applyPaymentEntry(
       ...applications.map((a) => credit("receivable", a.amount, a.invoice)),
     ],
   });
+}
+
+/**
+ * Records what a contract earned in a month. Fixed fees use up deferred revenue
+ * first. The rest was earned before it was billed, so it is a contract asset.
+ * Usage was earned in the month and is billed later. The result is null if
+ * nothing was earned.
+ */
+export function revenueEntry(input: {
+  date: IsoDate;
+  description: string;
+  fixed: Cents;
+  usage: Cents;
+  deferred: Cents;
+}): Entry | null {
+  const fromDeferred = Math.min(Math.max(input.deferred, 0), input.fixed);
+  const lines = [
+    debit("deferred", fromDeferred, "Billed earlier"),
+    debit("contractAsset", input.fixed - fromDeferred, "Not billed yet"),
+    debit("unbilled", input.usage, "Usage to bill next month"),
+    credit("revenue", input.fixed),
+    credit("usageRevenue", input.usage),
+  ].filter((line) => line.debit !== 0 || line.credit !== 0);
+  if (lines.length === 0) return null;
+  return assertPostable({ date: input.date, description: input.description, lines });
 }
 
 /**

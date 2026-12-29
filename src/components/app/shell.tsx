@@ -9,8 +9,10 @@ import { formatDate, type IsoDate } from "@/core/dates";
 import { ROLES, type Role } from "@/server/roles";
 import { cx } from "../ui";
 
-const MENU = [
+const MENU: { href: string; label: string; also?: string }[] = [
   { href: "/app", label: "Queue" },
+  { href: "/app/contracts", label: "Contracts", also: "/app/invoices" },
+  { href: "/app/reports", label: "Reports" },
   { href: "/app/ledger", label: "Ledger" },
   { href: "/app/simulator", label: "Simulator" },
 ];
@@ -24,10 +26,12 @@ export function AppShell(props: {
   children: ReactNode;
 }) {
   const path = usePathname();
-  const isCurrent = (href: string) =>
-    href === "/app"
-      ? !MENU.some((item) => item.href !== "/app" && path.startsWith(item.href))
-      : path.startsWith(href);
+  // The queue also owns the pages for payments, agent runs and invoices to review.
+  const current =
+    MENU.find(
+      ({ href, also }) =>
+        href !== "/app" && (path.startsWith(href) || (also && path.startsWith(also))),
+    ) ?? MENU[0];
   return (
     <div className="min-h-screen">
       <div className="flex min-h-11 flex-wrap items-center gap-x-5 gap-y-1.5 bg-ink px-4 py-2 text-[13px] text-white sm:px-6">
@@ -72,15 +76,15 @@ export function AppShell(props: {
             <div className="text-[15px] font-semibold">{DEMO_COMPANY}</div>
             <div className="text-[12.5px] text-muted">Demo company in {PRODUCT}</div>
           </div>
-          <ul className="flex gap-1 md:flex-col md:gap-0.5">
+          <ul className="flex gap-1 overflow-x-auto md:flex-col md:gap-0.5">
             {MENU.map((item) => (
               <li key={item.href}>
                 <Link
                   href={item.href}
-                  aria-current={isCurrent(item.href) ? "page" : undefined}
+                  aria-current={item === current ? "page" : undefined}
                   className={cx(
                     "flex min-h-11 items-center rounded-md px-3 no-underline md:min-h-9",
-                    isCurrent(item.href)
+                    item === current
                       ? "bg-pick font-semibold text-ink"
                       : "text-soft hover:bg-pick hover:text-ink",
                   )}

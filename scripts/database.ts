@@ -4,10 +4,9 @@
 //   pnpm db:worker   does both, then stays open and resets the company every night.
 import { readFile } from "node:fs/promises";
 import { setTimeout } from "node:timers/promises";
-import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
-import { getPool, transaction } from "../src/server/db";
-import { resetIfDue } from "../src/server/reset";
+import { connectAsOwner, getPool, transaction } from "../src/server/db";
+import { deleteOldVisitors, resetIfDue } from "../src/server/reset";
 import { resetCompany } from "../src/server/seed";
 
 const command = process.argv[2];
@@ -16,10 +15,13 @@ if (command !== "migrate" && command !== "reset" && command !== "worker") {
   process.exit(1);
 }
 
+connectAsOwner();
 const pool = getPool();
-const { runMigrations } = await getMigrations(betterAuth({ database: pool }).options);
+const { runMigrations } = await getMigrations({ database: pool });
 await runMigrations();
-await pool.query(await readFile("db/visitors.sql", "utf8"));
+await transaction(async (client) => {
+  await client.query(await readFile("db/visitors.sql", "utf8"));
+});
 console.log("The sign-in tables are ready.");
 
 if (command === "reset") {
@@ -38,7 +40,10 @@ if (command === "worker") {
   for (let second = 0; !stopped; second++) {
     if (second % 30 === 0) {
       try {
-        if (await resetIfDue()) console.log(new Date().toISOString(), "The company was reset.");
+        if (await resetIfDue()) {
+          console.log(new Date().toISOString(), "The company was reset.");
+          console.log(await deleteOldVisitors(), "old visitor accounts were deleted.");
+        }
       } catch (error) {
         console.error("The reset failed. The worker will try again.", error);
       }

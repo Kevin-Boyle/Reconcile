@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { requestMatch } from "@/server/agent-runs";
 import { getAuth, getVisitor, requireVisitor } from "@/server/auth";
+import { addPurchaseOrder, approveInvoice, excludeUsage } from "@/server/billing";
 import { approveMatch, type DecisionResult, matchByHand, rejectMatch } from "@/server/cash";
 import { getPool, transaction } from "@/server/db";
 import { isRole } from "@/server/roles";
@@ -76,6 +77,28 @@ export async function breakIt(kind: unknown): Promise<Awaited<ReturnType<typeof 
   if (!visitor) return { ok: false, reason: "Your sign-in ended. Sign in again." };
   if (!isTrouble(kind)) return { ok: false, reason: "The request was not valid." };
   const result = await transaction((client) => makeTrouble(client, { kind, actor: visitor.actor }));
+  revalidatePath("/app", "layout");
+  return result;
+}
+
+const draftDecision = z.discriminatedUnion("do", [
+  z.object({ do: z.literal("approve"), draftId: z.uuid() }),
+  z.object({ do: z.literal("add purchase order"), draftId: z.uuid() }),
+  z.object({ do: z.literal("exclude"), draftId: z.uuid(), day: z.iso.date() }),
+]);
+
+export async function decideDraft(input: unknown): Promise<DecisionResult> {
+  const visitor = await getVisitor();
+  if (!visitor) return SIGNED_OUT;
+  const parsed = draftDecision.safeParse(input);
+  if (!parsed.success) return { ok: false, reason: "The request was not valid." };
+  const { actor } = visitor;
+  const decision = parsed.data;
+  const result = await transaction((client) => {
+    if (decision.do === "approve") return approveInvoice(client, { ...decision, actor });
+    if (decision.do === "exclude") return excludeUsage(client, { ...decision, actor });
+    return addPurchaseOrder(client, { ...decision, actor });
+  });
   revalidatePath("/app", "layout");
   return result;
 }

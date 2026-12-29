@@ -21,7 +21,8 @@
     "db:reset": "tsx --env-file-if-exists=.env scripts/database.ts reset",
     "eval:cash": "tsx --env-file-if-exists=.env scripts/eval-cash.ts",
     "e2e:live": "playwright test --config playwright.live.config.ts",
-    "db:worker": "tsx --env-file-if-exists=.env scripts/database.ts worker"
+    "db:worker": "tsx --env-file-if-exists=.env scripts/database.ts worker",
+    "secrets": "tsx scripts/secrets.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

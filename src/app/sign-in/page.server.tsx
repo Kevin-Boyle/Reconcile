@@ -22,7 +22,7 @@ export default async function SignInPage() {
           made.
         </p>
         <div className="mt-6">
-          {hasGoogle ? (
+          {hasGoogle() ? (
             <GoogleButton />
           ) : (
             <p className="rounded-md bg-warn-soft px-3 py-2 text-warn">
@@ -32,7 +32,8 @@ export default async function SignInPage() {
         </div>
         <p className="mt-6 text-[13px] text-muted">
           Google shares your name and email. They are used to limit how often each person can run
-          the agent. Other visitors see only a number, such as Visitor 12.
+          the agent. Other visitors see only a number, such as Visitor 12. Your account is deleted
+          after 30 days away.
         </p>
       </main>
     </div>

@@ -5,28 +5,40 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 import type { Actor } from "./cash";
+import { appAddress, isThisComputer } from "./config";
 import { getPool } from "./db";
 import type { Role } from "./roles";
+import { getSecret, requireSecret } from "./secrets";
 
-const { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET } = process.env;
+export const hasGoogle = () =>
+  Boolean(process.env.GOOGLE_CLIENT_ID && getSecret("GOOGLE_CLIENT_SECRET"));
 
-export const hasGoogle = Boolean(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET);
+/** Lets tests sign in without Google. It works only at an address on this computer. */
+const hasTestSignIn = () => process.env.TEST_SIGN_IN === "1" && isThisComputer(appAddress());
 
-/** Lets tests sign in without Google. A production server ignores this setting. */
-export const hasTestSignIn =
-  process.env.TEST_SIGN_IN === "1" && process.env.APP_ENV !== "production";
+/** The tests have no real visitors, so their cookies need no secret. */
+const cookieSecret = () =>
+  hasTestSignIn() ? "only-for-tests-0123456789abcdefghij" : requireSecret("BETTER_AUTH_SECRET");
 
 function createAuth() {
+  const secret = cookieSecret();
+  if (secret.length < 32) throw new Error("BETTER_AUTH_SECRET must have 32 characters or more.");
   return betterAuth({
     database: getPool(),
-    emailAndPassword: { enabled: hasTestSignIn },
+    secret,
+    baseURL: appAddress().origin,
+    emailAndPassword: { enabled: hasTestSignIn() },
+    advanced: {
+      // A visitor can send any other address header, and with it avoid the sign-in limits.
+      ipAddress: { ipAddressHeaders: [process.env.CLIENT_IP_HEADER || "cf-connecting-ip"] },
+    },
     // The browser tests make several visitors in a few seconds.
-    ...(hasTestSignIn && { rateLimit: { enabled: false } }),
-    socialProviders: hasGoogle
+    ...(hasTestSignIn() && { rateLimit: { enabled: false } }),
+    socialProviders: hasGoogle()
       ? {
           google: {
-            clientId: GOOGLE_CLIENT_ID as string,
-            clientSecret: GOOGLE_CLIENT_SECRET as string,
+            clientId: process.env.GOOGLE_CLIENT_ID as string,
+            clientSecret: requireSecret("GOOGLE_CLIENT_SECRET"),
             prompt: "select_account",
             // Only the name and email are kept.
             mapProfileToUser: () => ({ image: undefined }),
@@ -34,6 +46,12 @@ function createAuth() {
         }
       : {},
     databaseHooks: {
+      session: {
+        create: {
+          // The sign-in page says that only the name and email are kept.
+          before: async (session) => ({ data: { ...session, ipAddress: null, userAgent: null } }),
+        },
+      },
       account: {
         create: {
           // The app never calls Google for a visitor, so it does not keep the tokens.

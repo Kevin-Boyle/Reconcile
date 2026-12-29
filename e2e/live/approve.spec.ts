@@ -82,7 +82,7 @@ test("a visitor breaks it, fixes it by hand and moves the clock", async ({ brows
   await expect(page.getByText(/It is now Aug 31, 2026/)).toBeVisible();
 
   await page.getByRole("link", { name: "See the checks on the books" }).click();
-  await expect(page.getByRole("row", { name: /Aug 31, 2026/ })).toContainText("All 5 passed");
+  await expect(page.getByRole("row", { name: /Aug 31, 2026/ })).toContainText("All 9 passed");
   await expect(page.getByText("Failed:")).toHaveCount(0);
 });
 
@@ -93,10 +93,68 @@ test("the signed-in pages fit a phone", async ({ browser }) => {
     .getByRole("link", { name: /Alder|Kestrel|Juniper/ })
     .first()
     .getAttribute("href");
-  for (const path of ["/app", "/app/ledger", "/app/simulator", "/checks", payment ?? ""]) {
+  for (const path of [
+    "/app",
+    "/app/contracts",
+    "/app/contracts/C-0308",
+    "/app/reports",
+    "/app/ledger",
+    "/app/simulator",
+    "/checks",
+    payment ?? "",
+  ]) {
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     const width = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(width, path).toBeLessThanOrEqual(375);
   }
+});
+
+test("a copied page request shows nothing without the sign-in cookie", async ({ browser }) => {
+  const page = await visitor(browser, "attacker");
+  const requests: { url: string; headers: Record<string, string> }[] = [];
+  page.on("request", async (request) => {
+    const headers = await request.allHeaders();
+    if (headers.rsc && !headers["next-router-prefetch"])
+      requests.push({ url: request.url(), headers });
+  });
+  for (const name of ["Ledger", "Contracts", "Reports", "Queue"]) {
+    await page.getByRole("link", { name, exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+  }
+  await expect.poll(() => requests.length).toBeGreaterThanOrEqual(4);
+  for (const { url, headers } of requests) {
+    const allowed = Object.entries(headers).filter(
+      ([name]) => !name.startsWith(":") && !["cookie", "host"].includes(name),
+    );
+    const response = await fetch(url, { headers: Object.fromEntries(allowed), redirect: "manual" });
+    expect(await response.text(), url).not.toMatch(
+      /JE-\d|Alder Finch|Brightwater|Deferred revenue/,
+    );
+  }
+});
+
+test("the account owner corrects a meter error and issues the invoice", async ({ browser }) => {
+  const page = await visitor(browser, "owner");
+  await page.getByLabel("Role").selectOption({ label: "Account owner" });
+  await page.getByRole("link", { name: "Simulator" }).click();
+  // An earlier test can leave the clock on the last day of a month, when usage is closed.
+  await page.getByRole("button", { name: "Next day" }).click();
+  await expect(page.getByText(/It is now/)).toBeVisible();
+  await page.getByRole("button", { name: "Send: Report usage twice" }).click();
+  await expect(page.getByText(/24 days of usage in one day/)).toBeVisible();
+  await page.getByRole("button", { name: "To the end of the month" }).click();
+  await expect(page.getByText(/It is now \w+ (30|31), 2026/)).toBeVisible();
+  await page.getByRole("button", { name: "Next day" }).click();
+  await expect(page.getByText(/It is now \w+ 1, 2026/)).toBeVisible();
+  await page.getByRole("link", { name: "Queue", exact: true }).click();
+  const row = page.getByRole("row", { name: /Unusual usage/ }).first();
+  await row.getByRole("link").click();
+  await page.getByRole("button", { name: "Leave out the meter error" }).click();
+  await expect(page.getByText(/was corrected/)).toBeVisible();
+  await page.getByRole("button", { name: "Approve and issue" }).click();
+  await expect(page.getByRole("heading", { name: /Invoice INV-\d+/ })).toBeVisible();
+  await expect(page.getByText("Not paid yet.")).toBeVisible();
+  await page.goto("/checks");
+  await expect(page.getByText("Failed:")).toHaveCount(0);
 });
