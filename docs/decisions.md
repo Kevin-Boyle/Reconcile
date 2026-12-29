@@ -73,3 +73,29 @@ The web role can add entries but cannot change, delete or empty them, and it can
 ## Usage closes with its month
 
 The last day of a month freezes its usage. A meter report that arrives later is refused, and a check compares each closed month with the metered calls. Billing late usage on the next invoice is not built.
+
+## A correction posts in the current month
+
+A credit memo reduces the revenue of the month in which it is approved, even if the invoice is older, because a closed month does not change. Every correction has a reason and needs a role other than the one that prepared it. Up to $5,000 the controller approves. Above that the CFO must approve too.
+
+One visitor can change role and approve a correction that the same visitor prepared. A real company would compare the two people.
+
+## Interest is simple, and an open dispute stops it
+
+A late charge is simple daily interest from the due date, billed on the next invoice after five days of grace. A disputed amount earns none while the dispute is open. If the customer has money in the queue that nobody matched yet, no late charge is billed, because that money may be the payment.
+
+## Losses are estimated by age
+
+The allowance is 1%, 5%, 15% or 50% of what is owed, by how late it is. These rates are assumptions and not taken from any company.
+
+## A card payment is not cash until the payout arrives
+
+The processor holds a card payment, so it goes to a clearing account first. The payout moves it to cash, less the fee. The platform compares payouts with the bank, and the bank with the ledger, each simulated day. The fee of 2.9% and 30 cents is an assumption for the demo. The comparison is ordinary code. No agent explains a difference yet.
+
+## Stripe only collects
+
+The platform issues the invoice. Stripe takes the card on its own page and reports the result, so no card number reaches this app. The payment's own id decides if a message is new, because Stripe can send one twice or in any order. Each payment also names the reset it belongs to, so yesterday's payment cannot settle an invoice of today that has the same number.
+
+The webhook records the payment before it replies. Stripe advises a reply first and the work after. Here the work is one short transaction, and an error gives status 500, so Stripe sends the message again.
+
+Only the payment goes through Stripe. Payouts to the bank, refunds and disputes stay simulated for every payment, and refunds go by bank transfer. `CARD_PAYMENTS` selects sample payments, a Stripe sandbox, or no card payments. The app refuses a live key.

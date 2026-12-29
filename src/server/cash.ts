@@ -158,13 +158,15 @@ export async function receivePayment(
     amount: Cents;
     memo: string;
     method?: PaymentRecord["method"];
+    /** Where the payment came from, if it was not the simulator. */
+    source?: { system: string; id: string };
   },
 ): Promise<void> {
   const method = payment.method ?? "bank";
   await client.query(
     `insert into company.payments
        (id, customer_id, received, amount, memo, method, source_system, source_id)
-     values ($1, $2, $3, $4, $5, $6, $7, $1)`,
+     values ($1, $2, $3, $4, $5, $6, $7, $8)`,
     [
       payment.id,
       payment.customerId,
@@ -172,7 +174,8 @@ export async function receivePayment(
       payment.amount,
       payment.memo,
       method,
-      `simulated ${method}`,
+      payment.source?.system ?? `simulated ${method}`,
+      payment.source?.id ?? payment.id,
     ],
   );
   if (method === "bank") {

@@ -9,6 +9,8 @@ export const SECRETS = {
   BETTER_AUTH_SECRET: "Signs the sign-in cookies. Make it with: pnpm secrets generate",
   GOOGLE_CLIENT_SECRET: "From the Google Cloud OAuth client.",
   ANTHROPIC_API_KEY: "A separate key for this demo, with its own spending limit.",
+  STRIPE_SECRET_KEY: "A test key from Stripe, for card payments. The app refuses a live key.",
+  STRIPE_WEBHOOK_SECRET: "Proves that a payment message came from Stripe.",
 } as const;
 
 export type SecretName = keyof typeof SECRETS;

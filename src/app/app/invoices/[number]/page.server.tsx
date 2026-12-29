@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { CardPayment } from "@/components/app/card-payment";
 import { CorrectionForm, Decision } from "@/components/app/corrections";
 import { EntryTable } from "@/components/entry-table";
 import { InvoiceLines } from "@/components/invoice-lines";
@@ -16,6 +17,7 @@ import {
   type Target,
 } from "@/server/adjustments";
 import { requireVisitor } from "@/server/auth";
+import { cardMode } from "@/server/card";
 import { getToday } from "@/server/cash";
 import { getPool } from "@/server/db";
 import { listEntries } from "@/server/ledger";
@@ -39,6 +41,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ number
   ]);
   const dispute = disputes.find((item) => item.status === "open");
   const waiting = corrections.find((item) => item.status === "waiting");
+  const mode = cardMode();
   const isSpecialist = actor.role === "billing_specialist";
   const targets: { label: string; target: Target }[] = [
     ...invoice.charges.map((charge, i) => ({
@@ -135,6 +138,13 @@ export default async function InvoicePage({ params }: { params: Promise<{ number
             </tbody>
           </Table>
         </Panel>
+      )}
+      {balance > 0 && mode !== "off" && actor.role !== "auditor" && (
+        <CardPayment
+          invoiceNumber={number}
+          amount={formatCents(balance)}
+          atStripe={mode === "stripe"}
+        />
       )}
       {!dispute && !waiting && options.length > 0 && (
         <CorrectionForm

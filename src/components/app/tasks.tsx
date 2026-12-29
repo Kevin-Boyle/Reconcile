@@ -57,7 +57,7 @@ const ANSWERS = [
   },
   {
     text: "A meter error raised the usage",
-    reply: "No. Usage grows a little each month, and no day stands out.",
+    reply: "No. Usage changes only a little from month to month.",
   },
   {
     text: "An invoice was charged to it twice",

@@ -219,3 +219,20 @@ test("the bank page explains a short payout", async ({ browser }) => {
   await page.goto("/checks");
   await expect(page.getByText("Failed:")).toHaveCount(0);
 });
+
+test("a card payment settles an invoice and waits at the processor", async ({ browser }) => {
+  const page = await visitor(browser, "card");
+  await page.getByRole("link", { name: "Simulator" }).click();
+  await page.getByRole("link", { name: /^Open invoice/ }).click();
+  await page.getByRole("button", { name: "Try a card that is declined" }).click();
+  await expect(page.getByText(/The card was declined/)).toBeVisible();
+  await page.getByRole("button", { name: /^Pay \$/ }).click();
+  await expect(page.getByText(/Nothing is owed/)).toBeVisible();
+  await page.goto("/checks");
+  await expect(page.getByText("Failed:")).toHaveCount(0);
+});
+
+test("the webhook address refuses a message when Stripe is off", async ({ request }) => {
+  const reply = await request.post("/api/stripe/webhook", { data: { type: "x" } });
+  expect(reply.status()).toBe(404);
+});

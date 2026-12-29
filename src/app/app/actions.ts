@@ -16,6 +16,7 @@ import { requestMatch } from "@/server/agent-runs";
 import { getAuth, getVisitor, requireVisitor } from "@/server/auth";
 import { settleDifference } from "@/server/bank";
 import { addPurchaseOrder, approveInvoice, excludeUsage } from "@/server/billing";
+import { openCheckout, payWithSample } from "@/server/card";
 import {
   type Actor,
   approveMatch,
@@ -162,6 +163,25 @@ export async function answerDispute(input: unknown): Promise<DecisionResult & { 
 
 export async function settle(input: unknown): Promise<DecisionResult> {
   return change(z.object({ id: z.uuid(), how: z.enum(["fee", "ask"]) }), input, settleDifference);
+}
+
+export async function payBySampleCard(input: unknown): Promise<DecisionResult> {
+  const schema = z.object({
+    invoiceNumber: z.string().max(20),
+    card: z.enum(["good", "declined"]),
+  });
+  return change(schema, input, payWithSample);
+}
+
+/** Sends the visitor to a payment page at Stripe. */
+export async function payAtStripe(input: unknown): Promise<DecisionResult> {
+  const visitor = await getVisitor();
+  if (!visitor) return SIGNED_OUT;
+  const parsed = z.object({ invoiceNumber: z.string().max(20) }).safeParse(input);
+  if (!parsed.success) return { ok: false, reason: "The request was not valid." };
+  const result = await openCheckout(getPool(), { ...parsed.data, actor: visitor.actor });
+  if (!result.ok) return result;
+  redirect(result.url);
 }
 
 export async function sayWhoSent(input: unknown): Promise<DecisionResult> {

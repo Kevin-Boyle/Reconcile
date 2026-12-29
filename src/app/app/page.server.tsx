@@ -153,7 +153,7 @@ export default async function QueuePage() {
           <ul className="mt-2 flex flex-col gap-1.5">
             {activity.map((event) => (
               <li key={event.id}>
-                Visitor {event.visitorNumber}
+                {event.visitorNumber === null ? "The company" : `Visitor ${event.visitorNumber}`}
                 {isRole(event.role) && `, as ${ROLES[event.role].toLowerCase()},`} {event.action} (
                 {event.subject})
               </li>

@@ -350,7 +350,7 @@ export async function decideAdjustment(
 }
 
 /** The simulated customer pays what it owes after a correction, and not the first amount. */
-async function payLess(client: Client, invoice: string, amount: Cents): Promise<void> {
+export async function payLess(client: Client, invoice: string, amount: Cents): Promise<void> {
   await client.query(
     `delete from company.planned_payments where not sent and $1 = any (invoices) and amount <= $2`,
     [invoice, amount],
