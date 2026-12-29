@@ -34,7 +34,8 @@ create table contracts (
 create table simulated_customers (
   customer_id bigint primary key references customers,
   habit text not null check (habit in ('early', 'on time', 'late', 'very late', 'in batches')),
-  meter jsonb
+  meter jsonb,
+  pays_by_card boolean not null default false
 );
 
 create table purchase_orders (
@@ -142,8 +143,19 @@ create table usage_months (
   primary key (contract_id, line_id, month)
 );
 
+-- The card processor collects payments and sends them to the bank together, less its fee.
+create table payouts (
+  id text primary key,
+  date date not null,
+  gross bigint not null check (gross > 0),
+  fee bigint not null check (fee >= 0)
+);
+
 create table payments (
   id text primary key,
+  method text not null default 'bank' check (method in ('bank', 'card')),
+  -- A card payment has no payout until the processor sends the money.
+  payout_id text references payouts,
   -- This is empty until a person finds out who sent the money.
   customer_id bigint references customers,
   received date not null,
@@ -162,6 +174,32 @@ create table applications (
   fee bigint not null default 0 check (fee >= 0),
   entry_id bigint not null references entries,
   primary key (payment_id, invoice_number)
+);
+
+-- What the bank says, in its own words. The platform compares its cash with these lines.
+create table bank_lines (
+  id bigint generated always as identity primary key,
+  date date not null,
+  amount bigint not null check (amount <> 0),
+  description text not null,
+  payout_id text references payouts,
+  -- A charge by the bank itself. The platform made no entry for it.
+  is_bank_charge boolean not null default false
+);
+
+-- Something that the daily comparison could not explain.
+create table differences (
+  id uuid primary key default gen_random_uuid(),
+  kind text not null check (kind in ('short payout', 'bank line')),
+  found date not null,
+  -- For a short payout, what is missing. For a bank line, the line itself.
+  amount bigint not null check (amount <> 0),
+  payout_id text unique references payouts,
+  bank_line_id bigint unique references bank_lines,
+  status text not null default 'open' check (status in ('open', 'asked', 'closed')),
+  entry_id bigint references entries,
+  check ((payout_id is null) <> (bank_line_id is null)),
+  check ((status = 'closed') = (entry_id is not null))
 );
 
 -- A customer says that part of an invoice is wrong. Interest stops on that amount.
@@ -220,6 +258,7 @@ create index late_charges_by_invoice on late_charges (late_invoice);
 create index adjustments_by_invoice on adjustments (invoice_number);
 create index adjustments_by_payment on adjustments (payment_id);
 
+create index payments_in_transit on payments (received) where method = 'card' and payout_id is null;
 create index entries_by_contract on entries (contract_id);
 create index applications_by_invoice on applications (invoice_number);
 create index invoices_by_customer on invoices (customer_id);
@@ -374,8 +413,8 @@ do $$ begin
     grant update on company.clock, company.counters, company.agent_runs, company.proposals,
       company.planned_payments, company.usage_events, company.usage_months,
       company.invoice_drafts, company.day_checks to reconcile_web;
-    grant update on company.adjustments, company.disputes to reconcile_web;
-    grant update (customer_id) on company.payments to reconcile_web;
+    grant update on company.adjustments, company.disputes, company.differences to reconcile_web;
+    grant update (customer_id, payout_id) on company.payments to reconcile_web;
     grant delete on company.planned_payments to reconcile_web;
   end if;
 end $$;

@@ -77,7 +77,8 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("corrections", () => {
         ["T-2", 60, 740_000],
       ] as const) {
         await client.query(
-          `insert into company.payments values ($1, $2, $3, $4, 'test', 'test', $1)`,
+          `insert into company.payments (id, customer_id, received, amount, memo, source_system, source_id)
+             values ($1, $2, $3, $4, 'test', 'test', $1)`,
           [id, contract.customer_id, addDays(due, days), amount],
         );
         await client.query("insert into company.applications values ($1, 'INV-LATE', $2, 0, $3)", [
@@ -117,6 +118,14 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("corrections", () => {
       "select sum(amount)::int as amount from company.invoice_lines where kind = 'late charge'",
     );
     expect(lines.amount).toBe(rows[0].amount);
+    // Two lines for one late invoice never cover the same day.
+    const overlaps = await one(
+      `select count(*)::int as count from company.invoice_lines a join company.invoice_lines b
+         on a.charge ->> 'lineId' = b.charge ->> 'lineId' and a.invoice_number < b.invoice_number
+       where a.kind = 'late charge' and b.kind = 'late charge'
+         and a.charge -> 'period' ->> 'end' >= b.charge -> 'period' ->> 'start'`,
+    );
+    expect(overlaps.count).toBe(0);
     const income = await one(
       "select sum(credit - debit)::int as amount from company.entry_lines where account = 'lateCharges'",
     );

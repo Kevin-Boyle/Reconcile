@@ -2,16 +2,18 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { type ReactNode, Suspense } from "react";
 import { signOut, switchRole } from "@/app/app/actions";
 import { DEMO_COMPANY, PRODUCT } from "@/brand";
 import { formatDate, type IsoDate } from "@/core/dates";
 import { ROLES, type Role } from "@/server/roles";
 import { cx } from "../ui";
+import { TaskBanner } from "./tasks";
 
 const MENU: { href: string; label: string; also?: string }[] = [
   { href: "/app", label: "Queue" },
   { href: "/app/contracts", label: "Contracts", also: "/app/invoices" },
+  { href: "/app/bank", label: "Bank" },
   { href: "/app/reports", label: "Reports" },
   { href: "/app/ledger", label: "Ledger" },
   { href: "/app/simulator", label: "Simulator" },
@@ -96,6 +98,9 @@ export function AppShell(props: {
           </ul>
         </nav>
         <main className="flex min-w-0 max-w-6xl flex-1 flex-col gap-5 px-4 pt-6 pb-12 md:border-line md:border-l sm:px-8">
+          <Suspense>
+            <TaskBanner />
+          </Suspense>
           {props.children}
         </main>
       </div>

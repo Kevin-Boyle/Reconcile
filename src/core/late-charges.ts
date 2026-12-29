@@ -1,5 +1,5 @@
 import type { Charge } from "./billing";
-import { addDays, daysBetween, type IsoDate } from "./dates";
+import { addDays, daysBetween, type IsoDate, maxDate } from "./dates";
 import { type Cents, divideRounded, formatCents, sum } from "./money";
 
 export interface LateChargeTerms {
@@ -71,12 +71,13 @@ export function lateCharge(
 export function lateChargeLine(
   number: string,
   { total, parts }: { total: Cents; parts: LateChargePart[] },
-  billedBefore: Cents,
+  /** What was billed or waived so far, and the last day that it covers. */
+  before: { amount: Cents; through: IsoDate | null },
   terms: LateChargeTerms,
 ): Charge | null {
   const first = parts[0];
   const last = parts.at(-1);
-  if (!first || !last || total <= billedBefore) return null;
+  if (!first || !last || total <= before.amount) return null;
   const rate = `${terms.annualRateBps / 100}%`;
   const working = parts.map(
     (part) =>
@@ -86,12 +87,12 @@ export function lateChargeLine(
     lineId: number,
     kind: "late charge",
     description: `Late charge on ${number}`,
-    period: { start: addDays(first.from, 1), end: last.to },
-    amount: total - billedBefore,
+    period: { start: addDays(maxDate(first.from, before.through ?? first.from), 1), end: last.to },
+    amount: total - before.amount,
     working:
       `${working.join(", plus ")}.` +
-      (billedBefore > 0
-        ? ` ${formatCents(billedBefore)} of this was billed or waived before.`
+      (before.amount > 0
+        ? ` ${formatCents(before.amount)} of this was billed or waived before.`
         : ""),
   };
 }

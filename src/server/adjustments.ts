@@ -335,6 +335,12 @@ export async function decideAdjustment(
       [invoiceNumber, today, amount, id],
     );
   }
+  if (kind === "refund") {
+    await client.query(
+      "insert into company.bank_lines (date, amount, description) values ($1, $2, $3)",
+      [today, -amount, `REFUND ${subject}`],
+    );
+  }
   await closeDispute(client, adjustment.disputeId, today);
   if (entry && kind !== "refund" && invoiceNumber) {
     await payLess(client, invoiceNumber, amount);

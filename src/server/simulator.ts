@@ -14,6 +14,7 @@ import { createRandom } from "@/core/random";
 import { alderFinch } from "@/demo/alder-finch";
 import type { Habit, Meter } from "@/demo/customers";
 import { openDispute } from "./adjustments";
+import { compareBank, sendPayouts } from "./bank";
 import { estimateLosses, recognizeMonth, runBilling } from "./billing";
 import {
   type Actor,
@@ -200,7 +201,15 @@ export async function sendPayment(
   today: IsoDate,
 ): Promise<{ id: string; matched: boolean }> {
   const id = `BL-${await nextNumber(client, "bank")}`;
-  await receivePayment(client, { id, received: today, ...payment });
+  const { rows } = await client.query(
+    "select 1 from company.simulated_customers where customer_id = $1 and pays_by_card",
+    [payment.customerId],
+  );
+  const paid =
+    rows.length > 0
+      ? { ...payment, method: "card" as const, memo: payment.memo.replace(/^ACH/, "CARD") }
+      : payment;
+  await receivePayment(client, { id, received: today, ...paid });
   return { id, matched: await applyByRules(client, id, today) };
 }
 
@@ -249,6 +258,8 @@ export async function runDay(client: Client, today: IsoDate): Promise<DaySummary
       });
     }
   }
+  await sendPayouts(client, today);
+  await compareBank(client, today);
   if (today === monthEnd(today)) {
     await recognizeMonth(client, records, today);
     await estimateLosses(client, today);
@@ -324,6 +335,14 @@ export const TROUBLES = {
     title: "Pay from an unknown company",
     text: "Another company pays an invoice for a customer and does not say which one.",
   },
+  payout: {
+    title: "Send a short payout",
+    text: "The card processor sends the bank $40 less than its own report says.",
+  },
+  fee: {
+    title: "Charge a bank fee",
+    text: "The bank takes $35 from the account, and nothing in the ledger explains it.",
+  },
   dispute: {
     title: "Dispute an invoice",
     text: "A customer says that its API calls were counted twice and holds the payment.",
@@ -335,7 +354,7 @@ export const TROUBLES = {
 } as const;
 
 export type Trouble = keyof typeof TROUBLES;
-type PaymentTrouble = Exclude<Trouble, "usage" | "dispute">;
+type PaymentTrouble = Exclude<Trouble, "usage" | "dispute" | "payout" | "fee">;
 
 export function isTrouble(value: unknown): value is Trouble {
   return typeof value === "string" && Object.hasOwn(TROUBLES, value);
@@ -360,7 +379,7 @@ export async function prepareTrouble(client: Client, kind: PaymentTrouble) {
   const { rows } = await client.query(
     `select i.customer_id as "customerId", i.number, i.balance
      from company.invoice_balances i join company.simulated_customers s using (customer_id)
-     where i.balance > 1800 and i.balance = i.amount and s.habit <> 'in batches'
+     where i.balance > 1800 and i.balance = i.amount and s.habit <> 'in batches' and not s.pays_by_card
        and not exists (select 1 from company.payment_balances p
                        where p.unapplied > 0 and p.customer_id = i.customer_id)
      order by i.issued, i.number limit 1`,
@@ -410,6 +429,9 @@ export async function makeTrouble(
   await lockCompany(client);
   if (input.kind === "usage") return repeatUsage(client, input.actor);
   if (input.kind === "dispute") return disputeUsage(client, input.actor);
+  if (input.kind === "payout" || input.kind === "fee") {
+    return upsetBank(client, input.kind, input.actor);
+  }
   const waiting = await client.query(
     "select count(*)::int as count from company.payment_balances where unapplied > 0",
   );
@@ -509,5 +531,50 @@ async function disputeUsage(client: Client, actor: Actor): Promise<TroubleResult
     ok: true,
     text: `${target.name} disputes ${formatCents(amount)}. Interest stops on that amount until someone decides.`,
     link: { href: `/app/invoices/${target.number}`, label: "Open the invoice" },
+  };
+}
+
+/** Makes the bank disagree with the processor or with the ledger. */
+async function upsetBank(
+  client: Client,
+  kind: "payout" | "fee",
+  actor: Actor,
+): Promise<TroubleResult> {
+  const today = await getToday(client);
+  if (kind === "fee") {
+    await client.query(
+      `insert into company.bank_lines (date, amount, description, is_bank_charge)
+       values ($1, -3500, 'ACCOUNT SERVICE FEE', true)`,
+      [today],
+    );
+  } else {
+    // If no card payment is on its way, the next one that is planned comes now.
+    const { rows } = await client.query(
+      `update company.planned_payments set sent = true where id = (
+         select p.id from company.planned_payments p
+         join company.simulated_customers s using (customer_id)
+         where not p.sent and s.pays_by_card and p.amount > 5000
+           and not exists (select 1 from company.payments
+                           where method = 'card' and payout_id is null and amount > 5000)
+         order by p.pay_on, p.id limit 1)
+       returning customer_id as "customerId", amount, memo`,
+    );
+    if (rows[0]) await sendPayment(client, rows[0], today);
+    if (!(await sendPayouts(client, today, { short: 4000 }))) {
+      return { ok: false, reason: "No card payment is on its way. Move the clock and try again." };
+    }
+  }
+  await compareBank(client, today);
+  await recordChecks(client, today);
+  await recordAudit(client, {
+    actor,
+    action: `used “${TROUBLES[kind].title}”`,
+    subject: "Bank",
+    detail: { kind },
+  });
+  return {
+    ok: true,
+    text: "The daily comparison found a difference.",
+    link: { href: "/app/bank", label: "Open the bank page" },
   };
 }

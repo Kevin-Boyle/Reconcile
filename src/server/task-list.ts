@@ -1,0 +1,24 @@
+/** Short tasks for a new visitor. The text also appears above the page of the task. */
+export const TASKS = {
+  transfer: {
+    title: "Match a transfer that pays three invoices",
+    why: "You are the billing specialist, who approves payment matches.",
+    todo: "Ask the agent for a match, read its evidence, and approve one set of invoices.",
+  },
+  credit: {
+    title: "Approve a credit for a metering error",
+    why: "You are the controller. A billing specialist prepared this, so another role must approve it.",
+    todo: "Read the reason and the amount, then approve or reject. An approval posts the entry.",
+  },
+  order: {
+    title: "Find out why a purchase order runs out early",
+    why: "You are the account owner, who asks the customer for a new order in time.",
+    todo: "Compare the purchase order with what the customer pays each month, then answer below.",
+  },
+} as const;
+
+export type TaskKind = keyof typeof TASKS;
+
+export function isTask(value: unknown): value is TaskKind {
+  return typeof value === "string" && Object.hasOwn(TASKS, value);
+}

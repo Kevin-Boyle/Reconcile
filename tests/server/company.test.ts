@@ -161,7 +161,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("the demo company", () => {
     const entry = {
       date: "2026-08-12",
       description: "Test",
-      lines: [debit("cash", 100), credit("deferred", 100)],
+      lines: [debit("badDebt", 100), credit("allowance", 100)],
     };
     const [last] = await listEntries(getPool(), { limit: 1 });
     const failed = transaction(async (client) => {

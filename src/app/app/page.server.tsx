@@ -1,14 +1,17 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { TaskList } from "@/components/app/tasks";
 import { PageHeader, Panel, PanelTitle, RowHead, Table, Tag, Td, Th } from "@/components/ui";
 import { formatDate } from "@/core/dates";
 import { formatCents } from "@/core/money";
 import { listDisputes, listWaitingAdjustments } from "@/server/adjustments";
 import { requireVisitor } from "@/server/auth";
+import { listDifferences } from "@/server/bank";
 import { listDrafts } from "@/server/billing";
 import { getPool } from "@/server/db";
 import { getActivity, getQueue } from "@/server/queue";
 import { isRole, ROLES } from "@/server/roles";
+import { isTransferDone } from "@/server/tasks";
 
 export const metadata: Metadata = { title: "Queue" };
 
@@ -16,14 +19,18 @@ export default async function QueuePage() {
   // Each page checks the sign-in itself. Next.js can send a page without its layout.
   await requireVisitor();
   const pool = getPool();
-  const [items, drafts, corrections, disputes, activity] = await Promise.all([
-    getQueue(pool),
-    listDrafts(pool),
-    listWaitingAdjustments(pool),
-    listDisputes(pool),
-    getActivity(pool),
-  ]);
-  const count = items.length + drafts.length + corrections.length + disputes.length;
+  const [items, drafts, corrections, disputes, differences, activity, transferDone] =
+    await Promise.all([
+      getQueue(pool),
+      listDrafts(pool),
+      listWaitingAdjustments(pool),
+      listDisputes(pool),
+      listDifferences(pool, true),
+      getActivity(pool),
+      isTransferDone(pool),
+    ]);
+  const count =
+    items.length + drafts.length + corrections.length + disputes.length + differences.length;
   return (
     <>
       <PageHeader title="Queue">
@@ -31,6 +38,7 @@ export default async function QueuePage() {
           ? "Nothing is waiting for a decision."
           : `${count === 1 ? "One item needs" : `${count} items need`} a decision. The rules handled the rest.`}
       </PageHeader>
+      <TaskList done={transferDone ? ["transfer"] : []} />
       {count === 0 ? (
         <Panel className="px-5 py-6 sm:px-6">
           <PanelTitle>All the work is done</PanelTitle>
@@ -93,6 +101,22 @@ export default async function QueuePage() {
                   </Td>
                   <Td className="hidden sm:table-cell">{formatDate(item.opened)}</Td>
                   <Td right>{formatCents(item.amount)}</Td>
+                </tr>
+              ))}
+              {differences.map((item) => (
+                <tr key={item.id}>
+                  <RowHead>
+                    <Link href="/app/bank" className="font-medium">
+                      Explain a difference at the bank
+                    </Link>
+                  </RowHead>
+                  <Td>
+                    <Tag tone="warn">
+                      {item.kind === "bank line" ? "Not in the ledger" : "Short payout"}
+                    </Tag>
+                  </Td>
+                  <Td className="hidden sm:table-cell">{formatDate(item.found)}</Td>
+                  <Td right>{formatCents(Math.abs(item.amount))}</Td>
                 </tr>
               ))}
               {items.map((item) => (

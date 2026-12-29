@@ -3,6 +3,7 @@ import { addDays, type IsoDate, monthEnd, monthStart } from "@/core/dates";
 import type { AccountKey } from "@/core/ledger";
 import { type Cents, sum } from "@/core/money";
 import { earnedThrough } from "@/core/revenue";
+import { bankTotals } from "./bank";
 import { getToday } from "./cash";
 import { contractBalances, listContracts, NO_BALANCES, periodStarting } from "./contracts";
 import { type Db, getPool } from "./db";
@@ -94,6 +95,7 @@ export async function checkBooks(db: Db): Promise<BookCheck[]> {
     [FIRST_INVOICE],
   );
   const totals = rows[0];
+  const bank = await bankTotals(db);
   const balances: Partial<Record<AccountKey, Cents>> = totals.balances;
   return [
     { label: "Debits equal credits across the ledger", passed: sum(Object.values(balances)) === 0 },
@@ -104,6 +106,14 @@ export async function checkBooks(db: Db): Promise<BookCheck[]> {
     {
       label: "Payments not yet matched equal the unapplied cash account",
       passed: -(balances.unapplied ?? 0) === totals.unapplied,
+    },
+    {
+      label: "The bank equals the cash account, apart from lines that wait for an entry",
+      passed: bank.bank === bank.cash + bank.unexplained,
+    },
+    {
+      label: "Card payments on their way equal the payment clearing account",
+      passed: bank.clearing === bank.inTransit + bank.missing,
     },
     ...(await checkContracts(db)),
     { label: "Entry numbers have no gaps", passed: totals.entries === totals.numbers },

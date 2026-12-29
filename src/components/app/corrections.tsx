@@ -55,24 +55,30 @@ export function CorrectionForm(props: {
       <PanelTitle note="You prepare it, and a controller or the CFO approves it.">
         {props.title}
       </PanelTitle>
-      <label className="w-full">
-        <span className="mb-1 block font-medium">Correction</span>
-        <select
-          className={field}
-          value={choice}
-          onChange={(event) => {
-            setChoice(Number(event.target.value));
-            setAmount("");
-          }}
-        >
-          {props.options.map((item, i) => (
-            <option key={item.label} value={i}>
-              {item.label}, {isCredit && item.kind === "credit memo" ? "up to " : ""}
-              {formatCents(item.most)}
-            </option>
-          ))}
-        </select>
-      </label>
+      {props.options.length === 1 ? (
+        <p>
+          {option.label}, {formatCents(option.most)}
+        </p>
+      ) : (
+        <label className="w-full">
+          <span className="mb-1 block font-medium">Correction</span>
+          <select
+            className={field}
+            value={choice}
+            onChange={(event) => {
+              setChoice(Number(event.target.value));
+              setAmount("");
+            }}
+          >
+            {props.options.map((item, i) => (
+              <option key={item.label} value={i}>
+                {item.label}, {item.kind === "credit memo" && "up to "}
+                {formatCents(item.most)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {isCredit && (
         <label className="w-full">
           <span className="mb-1 block font-medium">Amount in dollars</span>

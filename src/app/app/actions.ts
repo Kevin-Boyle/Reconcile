@@ -14,6 +14,7 @@ import {
 } from "@/server/adjustments";
 import { requestMatch } from "@/server/agent-runs";
 import { getAuth, getVisitor, requireVisitor } from "@/server/auth";
+import { settleDifference } from "@/server/bank";
 import { addPurchaseOrder, approveInvoice, excludeUsage } from "@/server/billing";
 import {
   type Actor,
@@ -23,8 +24,10 @@ import {
   rejectMatch,
 } from "@/server/cash";
 import { type Client, getPool, transaction } from "@/server/db";
-import { isRole } from "@/server/roles";
+import { isRole, type Role } from "@/server/roles";
 import { advanceClock, isTrouble, makeTrouble } from "@/server/simulator";
+import { isTask } from "@/server/task-list";
+import { startTask } from "@/server/tasks";
 
 // The browser can call every function in this file with any value. Each one
 // checks who is calling and what they sent.
@@ -157,6 +160,10 @@ export async function answerDispute(input: unknown): Promise<DecisionResult & { 
   return change(z.object({ id: z.uuid(), accept: z.boolean() }), input, decideDispute);
 }
 
+export async function settle(input: unknown): Promise<DecisionResult> {
+  return change(z.object({ id: z.uuid(), how: z.enum(["fee", "ask"]) }), input, settleDifference);
+}
+
 export async function sayWhoSent(input: unknown): Promise<DecisionResult> {
   const schema = z.object({ paymentId: z.string().max(40), customerId: z.int().positive() });
   return change(schema, input, identifySender);
@@ -178,14 +185,29 @@ export async function askAgent(input: unknown): Promise<DecisionResult> {
   return result;
 }
 
+/** Gives the visitor the role of a task and opens its page. */
+export async function beginTask(kind: unknown): Promise<DecisionResult> {
+  const visitor = await getVisitor();
+  if (!visitor) return SIGNED_OUT;
+  if (!isTask(kind)) return { ok: false, reason: "The request was not valid." };
+  const task = await transaction((client) => startTask(client, kind, visitor.actor.visitorNumber));
+  if (!task) {
+    return { ok: false, reason: "No invoice fits this task now. Move the clock and try again." };
+  }
+  await saveRole(visitor.userId, task.role);
+  revalidatePath("/app", "layout");
+  redirect(`${task.href}?task=${kind}`);
+}
+
+async function saveRole(userId: string, role: Role): Promise<void> {
+  await getPool().query("update public.visitors set role = $2 where user_id = $1", [userId, role]);
+}
+
 export async function switchRole(form: FormData): Promise<void> {
   const visitor = await requireVisitor();
   const role = form.get("role");
   if (!isRole(role)) return;
-  await getPool().query("update public.visitors set role = $2 where user_id = $1", [
-    visitor.userId,
-    role,
-  ]);
+  await saveRole(visitor.userId, role);
   revalidatePath("/app", "layout");
 }
 

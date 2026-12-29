@@ -20,16 +20,17 @@ export async function resetCompany(client: Client): Promise<void> {
   await client.query(await readFile(join(process.cwd(), "db/schema.sql"), "utf8"));
   await client.query("insert into company.clock (today) values ($1)", [FIRST_DAY]);
   await client.query(
-    "insert into company.counters values ('entry', 1000), ('invoice', $1), ('bank', 7000), ('purchase order', 9000)",
+    "insert into company.counters values ('entry', 1000), ('invoice', $1), ('bank', 7000), ('purchase order', 9000), ('payout', 300)",
     [FIRST_INVOICE],
   );
   const customerId = await addCustomer(client, alderFinch.customer);
-  for (const { contract, habit, meter, purchaseOrders } of demoCustomers) {
+  for (const { contract, habit, meter, paysByCard, purchaseOrders } of demoCustomers) {
     const id = await addCustomer(client, contract.customer);
-    await client.query("insert into company.simulated_customers values ($1, $2, $3)", [
+    await client.query("insert into company.simulated_customers values ($1, $2, $3, $4)", [
       id,
       habit,
       meter ? JSON.stringify(meter) : null,
+      paysByCard ?? false,
     ]);
     await client.query("insert into company.contracts values ($1, $2, $3, $4)", [
       contract.id,

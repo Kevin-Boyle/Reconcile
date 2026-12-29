@@ -106,7 +106,14 @@ async function pendingLateCharges(db: Db, contract: Contract, asOf: IsoDate): Pr
     // The money can be here already. The next invoice bills the interest, when it is matched.
     if (invoice.hasUnmatchedCash) return [];
     const result = lateCharge(invoice, invoice.payments, asOf, terms, invoice.disputes);
-    return lateChargeLine(invoice.number, result, invoice.settled, terms) ?? [];
+    return (
+      lateChargeLine(
+        invoice.number,
+        result,
+        { amount: invoice.settled, through: invoice.settledThrough },
+        terms,
+      ) ?? []
+    );
   });
 }
 

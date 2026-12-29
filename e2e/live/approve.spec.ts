@@ -82,7 +82,7 @@ test("a visitor breaks it, fixes it by hand and moves the clock", async ({ brows
   await expect(page.getByText(/It is now Aug 31, 2026/)).toBeVisible();
 
   await page.getByRole("link", { name: "See the checks on the books" }).click();
-  await expect(page.getByRole("row", { name: /Aug 31, 2026/ })).toContainText("All 9 passed");
+  await expect(page.getByRole("row", { name: /Aug 31, 2026/ })).toContainText("All 11 passed");
   await expect(page.getByText("Failed:")).toHaveCount(0);
 });
 
@@ -98,6 +98,7 @@ test("the signed-in pages fit a phone", async ({ browser }) => {
     "/app/contracts",
     "/app/contracts/C-0308",
     "/app/reports",
+    "/app/bank",
     "/app/ledger",
     "/app/simulator",
     "/checks",
@@ -118,7 +119,7 @@ test("a copied page request shows nothing without the sign-in cookie", async ({ 
     if (headers.rsc && !headers["next-router-prefetch"])
       requests.push({ url: request.url(), headers });
   });
-  for (const name of ["Ledger", "Contracts", "Reports", "Queue"]) {
+  for (const name of ["Ledger", "Contracts", "Bank", "Reports", "Queue"]) {
     await page.getByRole("link", { name, exact: true }).click();
     await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
   }
@@ -180,6 +181,41 @@ test("a payment from an unknown company finds its customer", async ({ browser })
   await page.getByRole("link", { name: "Open the payment" }).click();
   await page.getByRole("button", { name: "Record the sender" }).click();
   await expect(page.getByText(/Posted as JE-\d+/)).toBeVisible();
+  await page.goto("/checks");
+  await expect(page.getByText("Failed:")).toHaveCount(0);
+});
+
+test("a new visitor finishes each guided task", async ({ browser }) => {
+  const page = await visitor(browser, "tasks");
+  await page.getByRole("button", { name: "Start: Approve a credit" }).click();
+  await expect(page.getByRole("complementary", { name: "Task" })).toBeVisible();
+  await page.getByRole("button", { name: "Approve" }).click();
+  await expect(page.getByText(/^Ledger entry/)).toBeVisible();
+
+  await page.getByRole("link", { name: "Back to the tasks" }).click();
+  await page.getByRole("button", { name: "Start: Find out why" }).click();
+  await page.getByRole("button", { name: /smaller than a year/ }).click();
+  await expect(page.getByText(/fixed fees alone come to \$82,680/)).toBeVisible();
+
+  await page.getByRole("link", { name: "Back to the tasks" }).click();
+  await page.getByRole("button", { name: "Start: Match a transfer" }).click();
+  await expect(
+    page.getByRole("heading", { name: /Match a payment from Alder Finch/ }),
+  ).toBeVisible();
+});
+
+test("the bank page explains a short payout", async ({ browser }) => {
+  const page = await visitor(browser, "bank");
+  await page.getByRole("link", { name: "Simulator" }).click();
+  await page.getByRole("button", { name: "Send: Send a short payout" }).click();
+  await page.getByRole("link", { name: "Open the bank page" }).click();
+  await page.getByRole("button", { name: "Ask the processor for the rest" }).click();
+  await expect(page.getByText(/sends the rest tomorrow/)).toBeVisible();
+  await page.getByRole("link", { name: "Simulator" }).click();
+  await page.getByRole("button", { name: "Next day" }).click();
+  await expect(page.getByText(/It is now/)).toBeVisible();
+  await page.goto("/app/bank");
+  await expect(page.getByText(/posted as JE-\d+/)).toBeVisible();
   await page.goto("/checks");
   await expect(page.getByText("Failed:")).toHaveCount(0);
 });

@@ -57,20 +57,31 @@ export default async function PaymentPage({ params }: { params: Promise<{ id: st
         <Link href="/app">Back to the queue</Link>
         <div className="mt-1">
           <PageHeader title={`Match a payment from ${payment.customer}`}>
-            {formatCents(payment.amount)} by bank transfer, received {formatDate(payment.received)}
+            {formatCents(payment.amount)} by {payment.method === "card" ? "card" : "bank transfer"},
+            received {formatDate(payment.received)}
           </PageHeader>
         </div>
       </div>
       <div className="grid items-start gap-5 lg:grid-cols-2">
-        <MatchEvidence
-          summary={proposal?.summary ?? `The memo says ${payment.memo}.`}
-          evidence={proposal?.evidence ?? []}
-          open={open}
-          history={history}
-          today={today}
-          runHref={run && `/app/runs/${run.id}`}
-          note={proposal?.isExample ? "An example written by hand" : null}
-        />
+        {payment.customerId === null ? (
+          <Panel className="p-5 sm:px-6">
+            <PanelTitle>What the bank says</PanelTitle>
+            <p className="mt-1.5">
+              The memo says {payment.memo}. The bank gives no customer number, so the money stays in
+              unapplied cash.
+            </p>
+          </Panel>
+        ) : (
+          <MatchEvidence
+            summary={proposal?.summary ?? `The memo says ${payment.memo}.`}
+            evidence={proposal?.evidence ?? []}
+            open={open}
+            history={history}
+            today={today}
+            runHref={run && `/app/runs/${run.id}`}
+            note={proposal?.isExample ? "An example written by hand" : null}
+          />
+        )}
         {proposal?.status === "waiting" && (
           <LiveReview
             proposalId={proposal.id}

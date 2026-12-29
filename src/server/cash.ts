@@ -16,6 +16,7 @@ export interface PaymentRecord {
   amount: Cents;
   unapplied: Cents;
   memo: string;
+  method: "bank" | "card";
 }
 
 export interface EarlierPayment {
@@ -46,6 +47,7 @@ export async function getPayment(db: Db, id: string): Promise<PaymentRecord | nu
     amount: row.amount,
     unapplied: row.unapplied,
     memo: row.memo,
+    method: row.method,
   };
 }
 
@@ -146,7 +148,7 @@ export async function issueServiceInvoice(
   );
 }
 
-/** Records a bank transfer. The money stays in unapplied cash until it is matched. */
+/** Records a bank transfer or a card payment. The money stays in unapplied cash until it is matched. */
 export async function receivePayment(
   client: Client,
   payment: {
@@ -155,21 +157,38 @@ export async function receivePayment(
     received: IsoDate;
     amount: Cents;
     memo: string;
+    method?: PaymentRecord["method"];
   },
 ): Promise<void> {
+  const method = payment.method ?? "bank";
   await client.query(
     `insert into company.payments
-       (id, customer_id, received, amount, memo, source_system, source_id)
-     values ($1, $2, $3, $4, $5, 'simulated bank', $1)`,
-    [payment.id, payment.customerId, payment.received, payment.amount, payment.memo],
+       (id, customer_id, received, amount, memo, method, source_system, source_id)
+     values ($1, $2, $3, $4, $5, $6, $7, $1)`,
+    [
+      payment.id,
+      payment.customerId,
+      payment.received,
+      payment.amount,
+      payment.memo,
+      method,
+      `simulated ${method}`,
+    ],
   );
+  if (method === "bank") {
+    await client.query(
+      "insert into company.bank_lines (date, amount, description) values ($1, $2, $3)",
+      [payment.received, payment.amount, `${payment.id} ${payment.memo}`],
+    );
+  }
   await postEntry(
     client,
     {
       date: payment.received,
       description: `Receive ${payment.id}`,
       lines: [
-        debit("cash", payment.amount, payment.id),
+        // The processor holds a card payment until it sends a payout.
+        debit(method === "card" ? "clearing" : "cash", payment.amount, payment.id),
         credit("unapplied", payment.amount, payment.id),
       ],
     },
