@@ -25,6 +25,11 @@ export const TASKS = {
     why: "You are the controller, who decides on bills that the comparison held.",
     todo: "Let the agent read the bill if it has not, and compare the bill, the order and the delivery. Then pay for what arrived, or reject the bill.",
   },
+  renewal: {
+    title: "Renew a contract that ends soon",
+    why: "You are the account owner, who prepares each renewal.",
+    todo: "Ask the agent for a proposal and read its reasons. Send the terms for approval, then change your role to controller and approve them. The forecast on the Planning page moves.",
+  },
   close: {
     title: "Close the books for July",
     why: "You are the controller. The CFO signs off at the end, so change your role for the last step.",

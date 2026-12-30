@@ -61,6 +61,23 @@ export function usageChange(months: readonly UsageMonth[], month: IsoDate): numb
   return current.quantity / average - 1;
 }
 
+/**
+ * Lists the usage of a contract together with the term before it and the term after it.
+ * A renewal splits one month between two contracts, and the customer's use did not change.
+ */
+async function listUsageOfTerms(db: Db, record: ContractRecord): Promise<UsageMonth[]> {
+  const { rows } = await db.query(
+    `select min(line_id) as "lineId", month, sum(quantity)::bigint as quantity,
+       sum(amount)::bigint as amount
+     from company.usage_months
+     where contract_id = $1 or contract_id = $2
+       or contract_id in (select id from company.contracts where document ->> 'renews' = $1)
+     group by month order by month`,
+    [record.id, record.contract.renews ?? null],
+  );
+  return rows;
+}
+
 type Review = { reason: "usage" | "purchase order"; detail: string };
 
 /** Decides if a person must look at an invoice before it is issued. */
@@ -79,7 +96,7 @@ async function findReview(
     }
   }
   if (!draft.charges.some((charge) => charge.kind === "usage")) return null;
-  const all = await listUsageMonths(db, record.id);
+  const all = await listUsageOfTerms(db, record);
   for (const charge of draft.charges) {
     if (charge.kind !== "usage" || !charge.period) continue;
     const change = usageChange(all, monthStart(charge.period.start));

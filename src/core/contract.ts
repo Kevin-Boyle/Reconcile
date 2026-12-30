@@ -53,6 +53,8 @@ export interface Contract {
   lateCharge?: LateChargeTerms;
   /** The first billing date that can use the credit. Without it, every invoice can. */
   promoCreditFrom?: IsoDate;
+  /** The contract that this one continues. A renewal is a new contract, so the old one does not change. */
+  renews?: string;
 }
 
 export interface Period {

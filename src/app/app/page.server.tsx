@@ -11,14 +11,16 @@ import { listDisputes, listWaitingAdjustments } from "@/server/adjustments";
 import { requireVisitor } from "@/server/auth";
 import { listDifferences } from "@/server/bank";
 import { listDrafts } from "@/server/billing";
+import { getToday } from "@/server/cash";
 import { getClose } from "@/server/close";
 import { getPool } from "@/server/db";
 import { isWaiting, listOrders } from "@/server/orders";
 import { listBills, listPaymentRuns, listVendorOrders } from "@/server/purchasing";
 import { getActivity, getQueue } from "@/server/queue";
+import { listPipeline } from "@/server/renewals";
 import { isRole, ROLES } from "@/server/roles";
 import { FIRST_DAY } from "@/server/simulator";
-import { isBillDone, isTransferDone } from "@/server/tasks";
+import { isBillDone, isRenewalDone, isTransferDone } from "@/server/tasks";
 
 export const metadata: Metadata = { title: "Queue" };
 
@@ -40,6 +42,8 @@ export default async function QueuePage() {
     runs,
     allBuying,
     billDone,
+    renewalDone,
+    today,
   ] = await Promise.all([
     getQueue(pool),
     listDrafts(pool),
@@ -54,7 +58,10 @@ export default async function QueuePage() {
     listPaymentRuns(pool, true),
     listVendorOrders(pool),
     isBillDone(pool),
+    isRenewalDone(pool),
+    getToday(pool),
   ]);
+  const renewals = (await listPipeline(pool, today)).filter((row) => row.status === "waiting");
   const isJulyLocked = next?.status === "locked";
   const orders = all.filter(isWaiting);
   const bills = openBills.filter((bill) => bill.status === "new" || bill.status === "held");
@@ -68,6 +75,7 @@ export default async function QueuePage() {
     bills.length +
     runs.length +
     buying.length +
+    renewals.length +
     orders.length;
   return (
     <>
@@ -80,6 +88,7 @@ export default async function QueuePage() {
         done={[
           ...(transferDone ? ["transfer" as const] : []),
           ...(billDone ? ["bill" as const] : []),
+          ...(renewalDone ? ["renewal" as const] : []),
           ...(isJulyLocked ? ["close" as const] : []),
         ]}
       />
@@ -201,6 +210,20 @@ export default async function QueuePage() {
                   </Td>
                   <Td className="hidden sm:table-cell">{formatDate(order.placed)}</Td>
                   <Td right>{formatCents(order.total)}</Td>
+                </tr>
+              ))}
+              {renewals.map(({ arr, record }) => (
+                <tr key={record.id}>
+                  <RowHead>
+                    <Link href={`/app/renewals/${record.id}`} className="font-medium">
+                      Approve the renewal of {record.contract.customer}
+                    </Link>
+                  </RowHead>
+                  <Td>
+                    <Tag tone="warn">Waits for approval</Tag>
+                  </Td>
+                  <Td className="hidden sm:table-cell">{formatDate(record.contract.end)}</Td>
+                  <Td right>{formatCents(arr)}</Td>
                 </tr>
               ))}
               {differences.map((item) => (

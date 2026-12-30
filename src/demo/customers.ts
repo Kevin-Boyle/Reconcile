@@ -25,6 +25,7 @@ export interface DemoCustomer {
 }
 
 const SEAT_PRICE = 40;
+/** The length of most contracts, in months. A few run for two years. */
 const MONTHS = 36;
 /** 1.5% a month, stored as a yearly rate. */
 const LATE_CHARGE = { annualRateBps: 1800, graceDays: 5 };
@@ -36,9 +37,15 @@ function make(
   habit: Habit,
   fee: number,
   start: IsoDate,
-  options: { terms?: number; usage?: number; growth?: number; seats?: SeatChange[] } = {},
+  options: {
+    terms?: number;
+    usage?: number;
+    growth?: number;
+    seats?: SeatChange[];
+    months?: number;
+  } = {},
 ): DemoCustomer {
-  const end = addDays(addMonths(start, MONTHS), -1);
+  const end = addDays(addMonths(start, options.months ?? MONTHS), -1);
   const seats = Math.floor(fee / 2 / SEAT_PRICE);
   const segment = (values: Partial<Segment>): Segment => ({
     start,
@@ -134,16 +141,20 @@ const brightwaterCustomer: DemoCustomer = {
 
 /** All of these companies are invented. Alder Finch Freight is in its own file. */
 const customers: readonly DemoCustomer[] = [
-  make(301, "Bramblecote Dental Group", "on time", 2400, "2025-03-01"),
+  // Four contracts run for two years, so they come up for renewal during the demo.
+  make(301, "Bramblecote Dental Group", "on time", 2400, "2025-03-01", { months: 24 }),
   make(302, "Copperline Title", "early", 5150, "2025-03-01", { usage: 1_120_000 }),
-  make(303, "Dunmarrow Insurance", "late", 7300, "2025-03-01", { usage: 1_260_000 }),
+  make(303, "Dunmarrow Insurance", "late", 7300, "2025-03-01", {
+    usage: 1_260_000,
+    months: 24,
+  }),
   make(304, "Eastwick Plumbing Supply", "on time", 1280, "2025-03-03"),
   make(305, "Farrowgate Clinics", "in batches", 3650, "2025-03-05"),
   make(306, "Gladewater Credit Union", "early", 9800, "2025-04-01", {
     usage: 1_400_000,
     seats: [seats(12, 60, "step-up")],
   }),
-  make(307, "Hollin Bridge Legal", "late", 4420, "2025-04-08"),
+  make(307, "Hollin Bridge Legal", "late", 4420, "2025-04-08", { months: 24 }),
   {
     // The second order runs out several months before it ends.
     ...make(308, "Ivoryton Mortgage", "on time", 6890, "2025-05-10", {
@@ -156,7 +167,7 @@ const customers: readonly DemoCustomer[] = [
     ],
   },
   make(309, "Juniper Ridge Veterinary", "on time", 960, "2025-05-12"),
-  make(310, "Kestrel Bay Shipping", "very late", 5480, "2025-06-01"),
+  make(310, "Kestrel Bay Shipping", "very late", 5480, "2025-06-01", { months: 24 }),
   make(311, "Larkmoor Property", "on time", 3120, "2025-06-15"),
   make(312, "Millbrook Staffing", "in batches", 4275, "2025-07-07"),
   make(313, "Northfold Pharmacy", "early", 2760, "2025-07-18"),
