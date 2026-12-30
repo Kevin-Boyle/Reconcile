@@ -3,7 +3,7 @@ import { type Cents, formatWhole } from "@/core/money";
 
 const WIDTH = 640;
 const HEIGHT = 220;
-const PAD = { top: 14, right: 16, bottom: 26, left: 64 };
+const PAD = { top: 14, right: 16, bottom: 26, left: 76 };
 const STEP = 20_000_000;
 
 /**

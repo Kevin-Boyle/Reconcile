@@ -157,3 +157,31 @@ A payment always goes to the bank account on file. A bill that names another acc
 A delivery posts its cost at the price on the order, against an account for deliveries that are not billed yet. The bill clears that account. A month therefore holds its costs even if the bill comes later, and the close needs no separate estimate. If a different price is accepted, the difference is a cost of the day of the approval.
 
 All equipment is an expense. A laptop costs less than the limit above which many companies record an asset, and the demo has no fixed assets, payroll or taxes.
+
+## A renewal is a new contract
+
+A contract does not change after it is confirmed, because its invoices and its revenue were calculated from it. So a renewal makes a second contract that names the first one and starts on the day after it ends. Each fixed line continues at its last price with the price change applied, and the usage terms stay. A temporary burst of seats does not continue. The database allows one next term for each contract.
+
+The month in which the term changes has usage on both contracts. The check for unusual usage adds the two parts, because the customer's use did not change.
+
+A contract that ended can still renew for 30 days. The invoices that it missed are issued on the day of the approval, and its usage in the gap was not metered. After 30 days the customer needs a new order from the CRM.
+
+## The agent drafts a renewal, and the policy limits it
+
+Code reads six facts from the records: the value, the term, usage against the allowance, payment history, the overdue amount and open disputes. The agent gets only those sentences and proposes a term length, a price change and a number of seats, with the fact behind each reason. Code refuses terms outside the policy and a number that is not in the facts. Without an API key, fixed rules give the proposal, and the page says so.
+
+The policy is an assumption: terms of 12, 24 or 36 months, a standard increase of 5%, 7% for a customer that uses 120% of its allowance or more, no increase while a dispute is open, and a change between 20% less and 10% more. The account owner can change the draft inside those limits. The controller approves, and the CFO approves a lower price.
+
+In the demo the customer signs when the approver approves. A real customer would get the proposal and answer later.
+
+## The forecast counts what is signed
+
+Without assumptions, a contract counts only to its end date, so the forecast falls when a contract ends and rises when its renewal is signed. The visitor can assume that a share of the ending contracts renews at the old price for 12 months, and that new sales add a fixed amount of ARR each month. The assumptions are in the address of the page and are not saved.
+
+The other rules are simple on purpose. Usage stays at the average of the last three months. Each customer pays after the same number of days as before. Money that arrived and is not matched yet is counted once. Spending stays at the average of the last three full months. The company has no payroll and no taxes, so the cash grows faster than it would for a real company.
+
+The budget is a short list of invented amounts by account and month. The actual amounts come from the ledger.
+
+## Four contracts run for two years
+
+Most demo contracts run for three years and would not end during the demo. Four now run for two years, so that the list of renewals has more than one contract and the forecast shows what happens when a contract ends without a renewal.

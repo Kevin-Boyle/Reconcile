@@ -106,6 +106,9 @@ test("the signed-in pages fit a phone", async ({ browser }) => {
     "/app/purchasing",
     "/app/purchasing/bills/40",
     "/app/purchasing/orders/PO-5107",
+    "/app/renewals",
+    "/app/renewals/C-0317",
+    "/app/planning?renew=80&new=5000",
     "/app/close",
     "/app/close/2026-07-01",
     "/app/connections/accounts",
@@ -404,4 +407,53 @@ test("a false bill is held, and an order needs a second role", async ({ browser 
   await expect(page.getByRole("button", { name: "Approve" })).toBeEnabled();
   await page.getByRole("button", { name: "Approve" }).click();
   await expect(page.getByText("Nothing arrived yet.")).toBeVisible();
+});
+
+test("a renewal becomes a new contract term and moves the forecast", async ({ browser }) => {
+  const page = await visitor(browser, "renewer");
+  // ARR from signed contracts at the end of February 2027, after the old term ends.
+  const signedArr = async () => {
+    await page.goto("/app/planning");
+    const cell = page
+      .getByRole("row", { name: /^Feb 2027/ })
+      .getByRole("cell")
+      .first();
+    return Number((await cell.innerText()).replace(/[$,]/g, ""));
+  };
+  const before = await signedArr();
+  await page.goto("/app");
+  await page.getByRole("button", { name: "Start: Renew a contract" }).click();
+  await page.getByRole("button", { name: "Ask the agent for a proposal" }).click();
+  await expect(page.getByText("Proposal for the next term")).toBeVisible();
+  await expect(page.getByText(/the increase for heavy use/)).toBeVisible();
+  await expect(page.getByLabel("Price change")).toHaveValue("7");
+  const arr = page.getByRole("row", { name: /^ARR/ });
+  await expect(arr).toContainText("$112,992, $7,392 more");
+  await page.getByLabel("Price change").selectOption("-5");
+  await expect(arr).toContainText("$100,320, $5,280 less");
+  await expect(page.getByText(/so the CFO approves it/)).toBeVisible();
+  await expect(page.getByText(/You changed the terms/)).toBeVisible();
+  await page.getByLabel("Price change").selectOption("7");
+  await page.getByRole("button", { name: "Send for approval" }).click();
+  await expect(page.getByText("Only the controller can decide this.")).toBeVisible();
+  await page.getByLabel("Role").selectOption({ label: "Controller" });
+  await expect(page.getByRole("button", { name: "Approve the renewal" })).toBeEnabled();
+  await page.getByRole("button", { name: "Approve the renewal" }).click();
+  await expect(page.getByText("The customer signed the next term")).toBeVisible();
+  await page.getByRole("link", { name: /^Open contract C-0/ }).click();
+  await expect(page.getByText(/This contract continues/)).toBeVisible();
+  await expect(page.getByText(/12 months from Jan 14, 2027/)).toBeVisible();
+
+  // A sum of contracts can end in cents, and the page shows whole dollars.
+  expect(Math.abs((await signedArr()) - before - 112_992)).toBeLessThanOrEqual(1);
+  await page.getByRole("link", { name: "All renew" }).click();
+  await expect(page.getByRole("columnheader", { name: "ARR, assumed" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "All renew" })).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+  await page.getByRole("link", { name: "Renewals", exact: true }).click();
+  await expect(page.getByRole("row", { name: /Brightwater Clinics/ })).toContainText("Renewed");
+  await page.goto("/checks");
+  await expect(page.getByText("Failed:")).toHaveCount(0);
 });

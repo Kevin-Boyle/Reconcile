@@ -21,7 +21,9 @@ It takes a signed order through billing, payment and the general ledger. The com
 - **Month-end close**: a list of steps, a statement of income and a balance sheet for each month, and a lock that the database enforces. An agent explains the large movements from figures that code calculated.
 - **A copy of the ledger** for QuickBooks or NetSuite after a month is locked. A repeated send makes no duplicate. The demo sends it to a sample package inside the app. The code for a real account has not been tested with one.
 - **Purchasing**: suppliers, purchase orders, deliveries and bills. An agent reads a PDF bill, and code compares it with the order and with what arrived. A bill that agrees is approved without a person. Any other bill is held with the reasons, and the right role pays what is owed or rejects it. A payment run needs one role to prepare it and another to approve it.
-- **Six guided tasks** for new visitors. Each one gives the visitor the role that it needs.
+- **Renewals**: a list of the contracts that end in the next nine months, with usage against the allowance, payment history and open disputes. An agent drafts the next term, code checks it against the policy, an account owner can change it, and another role approves it. The renewal is a new contract that starts on the day after the old one ends.
+- **Planning**: a forecast of ARR, invoices and cash for 12 months, from signed contracts alone or with assumptions for renewals and new sales. A table compares an invented budget with the ledger.
+- **Seven guided tasks** for new visitors. Each one gives the visitor the role that it needs.
 - **120 test payments with known answers** in `src/eval`, scored against the matching rules. The agent has not been scored yet.
 
 The agent run in the tour is an example written by hand, and it says so on screen. The signed-in version shows the same example when the server has no Claude API key. The agent code is tested with scripted replies and has not run against the live API yet. Google sign-in has not been tested with a real Google account.
@@ -111,7 +113,7 @@ Set `NEXT_PUBLIC_LIVE_URL` when you build the tour to show the "Try it yourself"
 | `src/eval`                  | Test payments and scoring                                                 |
 | `src/crm`                   | Reading Salesforce and HubSpot, field mapping and sample records          |
 | `src/accounting`            | Copies for QuickBooks and NetSuite, and a sample of each                  |
-| `src/agents`                | The three agents: their prompts, tools and limits                         |
+| `src/agents`                | The five agents: their prompts, tools and limits                          |
 | `src/server`, `db`          | Database rules, posting, approvals, sign-in and starting data             |
 | `src/components`, `src/app` | Screens                                                                   |
 | `docs/security.md`          | How the app protects keys, data and spending, and what is not covered     |
