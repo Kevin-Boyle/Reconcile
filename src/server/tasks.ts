@@ -13,6 +13,7 @@ const ROLE: Record<TaskKind, Role> = {
   credit: "controller",
   order: "account_owner",
   contract: "controller",
+  close: "controller",
 };
 
 /** Gives the page of a task and the role that it needs. It makes the work if nothing waits. */
@@ -23,6 +24,7 @@ export async function startTask(
 ): Promise<{ role: Role; href: string } | null> {
   const role = ROLE[kind];
   if (kind === "transfer") return { role, href: `/app/payments/${alderFinch.bankLine}` };
+  if (kind === "close") return { role, href: "/app/close" };
   if (kind === "order") return { role, href: "/app/contracts/C-0308" };
   await lockCompany(client);
   if (kind === "contract") {

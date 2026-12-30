@@ -3,17 +3,19 @@ import Link from "next/link";
 import { OrderTag, orderTask } from "@/components/app/order-status";
 import { TaskList } from "@/components/app/tasks";
 import { PageHeader, Panel, PanelTitle, RowHead, Table, Tag, Td, Th } from "@/components/ui";
-import { formatDate } from "@/core/dates";
+import { addMonths, formatDate, monthStart } from "@/core/dates";
 import { formatCents } from "@/core/money";
 import { orderTotal } from "@/crm/order";
 import { listDisputes, listWaitingAdjustments } from "@/server/adjustments";
 import { requireVisitor } from "@/server/auth";
 import { listDifferences } from "@/server/bank";
 import { listDrafts } from "@/server/billing";
+import { getClose } from "@/server/close";
 import { getPool } from "@/server/db";
 import { isWaiting, listOrders } from "@/server/orders";
 import { getActivity, getQueue } from "@/server/queue";
 import { isRole, ROLES } from "@/server/roles";
+import { FIRST_DAY } from "@/server/simulator";
 import { isTransferDone } from "@/server/tasks";
 
 export const metadata: Metadata = { title: "Queue" };
@@ -22,7 +24,7 @@ export default async function QueuePage() {
   // Each page checks the sign-in itself. Next.js can send a page without its layout.
   await requireVisitor();
   const pool = getPool();
-  const [items, drafts, corrections, disputes, differences, activity, transferDone, all] =
+  const [items, drafts, corrections, disputes, differences, activity, transferDone, all, next] =
     await Promise.all([
       getQueue(pool),
       listDrafts(pool),
@@ -32,7 +34,9 @@ export default async function QueuePage() {
       getActivity(pool),
       isTransferDone(pool),
       listOrders(pool),
+      getClose(pool, addMonths(monthStart(FIRST_DAY), -1)),
     ]);
+  const isJulyLocked = next?.status === "locked";
   const orders = all.filter(isWaiting);
   const count =
     items.length +
@@ -48,7 +52,12 @@ export default async function QueuePage() {
           ? "Nothing is waiting for a decision."
           : `${count === 1 ? "One item needs" : `${count} items need`} a decision. The rules handled the rest.`}
       </PageHeader>
-      <TaskList done={transferDone ? ["transfer"] : []} />
+      <TaskList
+        done={[
+          ...(transferDone ? ["transfer" as const] : []),
+          ...(isJulyLocked ? ["close" as const] : []),
+        ]}
+      />
       {count === 0 ? (
         <Panel className="px-5 py-6 sm:px-6">
           <PanelTitle>All the work is done</PanelTitle>

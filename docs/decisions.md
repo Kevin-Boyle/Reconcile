@@ -123,3 +123,19 @@ If a contract began before it is confirmed, its past invoices are issued that da
 ## A real CRM uses a stored credential
 
 The integration plan has a sign-in page for each vendor. That needs refresh tokens kept in the database. This version uses the Salesforce client credentials flow and a HubSpot token instead, so both secrets stay in the Keychain. It suits one owner with one account. A product with many companies would need the sign-in page.
+
+## A month moves only forward
+
+A month goes from open to closing to locked, and the oldest one locks first. The database enforces this, so a fault in the app cannot open a month again. While a month closes, it accepts only the entry for a difference at the bank. After the lock, a correction goes in the open month.
+
+The statements of a locked month are not saved apart. They are added up from the ledger each time, and give the same answer because no entry in that month can change.
+
+## The agent explains, and code finds and checks
+
+Code finds each account that moved by at least $1,000 and 10%, and its largest causes. The agent gets only those facts and writes a short text for each one. Code refuses a number that is not in the facts. If an entry changes the figures later, the text no longer counts and a person asks for a new one. Without an API key, code states the facts, and the page says so. The two limits are assumptions.
+
+## The accounting package gets a copy
+
+The ledger here is the record that counts. A month is sent only after it is locked, so the copy never needs a change. Each entry has a key that stays the same. QuickBooks gets it as the request id and gives its first reply again. NetSuite gets it as the external id, and the app looks for it before it sends. A lost reply therefore causes no duplicate.
+
+An entry that the package refuses is shown with the reason, and the others continue. The demo has a sample of each package with its own records and the same rules for an entry, so the code that sends is the code that a real account would use.

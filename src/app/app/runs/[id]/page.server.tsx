@@ -5,27 +5,33 @@ import { z } from "zod";
 import { MODELS, type ModelId } from "@/agents/models";
 import { RunView } from "@/components/run-view";
 import { PageHeader } from "@/components/ui";
-import { getRun } from "@/server/agent-runs";
+import { getRun, type SavedRun } from "@/server/agent-runs";
 import { requireVisitor } from "@/server/auth";
 
 export const metadata: Metadata = { title: "How the agent worked" };
+
+/** Where a run belongs, and what the page calls its subject. */
+function subjectOf(run: SavedRun): { href: string; back: string; subject: string } {
+  if (run.orderId) {
+    return { href: `/app/orders/${run.orderId}`, back: "order", subject: "contract" };
+  }
+  if (run.month) return { href: "/app/close", back: "close", subject: "close" };
+  return { href: `/app/payments/${run.paymentId}`, back: "payment", subject: "payment" };
+}
 
 export default async function RunPage({ params }: { params: Promise<{ id: string }> }) {
   await requireVisitor();
   const { id } = await params;
   const run = z.uuid().safeParse(id).success ? await getRun(id) : null;
   if (!run) notFound();
+  const { back, href, subject } = subjectOf(run);
   const outcome = run.status[0]?.toUpperCase() + run.status.slice(1);
   return (
     <>
       <div>
-        <Link href={run.orderId ? `/app/orders/${run.orderId}` : `/app/payments/${run.paymentId}`}>
-          Back to the {run.orderId ? "order" : "payment"}
-        </Link>
+        <Link href={href}>Back to the {back}</Link>
         <div className="mt-1">
-          <PageHeader
-            title={`How the agent worked on this ${run.orderId ? "contract" : "payment"}`}
-          >
+          <PageHeader title={`How the agent worked on this ${subject}`}>
             {run.isExample
               ? "An example written by hand. No model was called."
               : "Each step of one run, as it happened"}

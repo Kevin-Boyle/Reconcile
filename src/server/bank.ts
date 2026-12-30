@@ -1,4 +1,4 @@
-import { addDays, type IsoDate } from "@/core/dates";
+import { addDays, type IsoDate, minDate, monthEnd } from "@/core/dates";
 import { credit, debit, type EntryLine } from "@/core/ledger";
 import { type Cents, dollars, formatCents, sum } from "@/core/money";
 import { type Actor, type DecisionResult, getToday, lockCompany, recordAudit } from "./cash";
@@ -62,6 +62,19 @@ export async function sendPayouts(
     { type: "payout", id },
   );
   return true;
+}
+
+/** Takes a charge from the bank account. The ledger does not know about it. */
+export async function chargeBankFee(
+  client: Client,
+  day: IsoDate,
+  fee: { amount: Cents; description: string },
+): Promise<void> {
+  await client.query(
+    `insert into company.bank_lines (date, amount, description, is_bank_charge)
+     values ($1, $2, $3, true)`,
+    [day, -fee.amount, fee.description],
+  );
 }
 
 /** Compares payouts with the bank, and the bank with the ledger. Each new difference is saved. */
@@ -159,6 +172,13 @@ export async function settleDifference(
   }
   const amount = Math.abs(difference.amount);
   const today = await getToday(client);
+  // A difference belongs to the month in which it was found, while that month can take it.
+  const { rows: months } = await client.query(
+    `select 1 from company.periods
+     where month = date_trunc('month', $1::date) and status <> 'locked'`,
+    [difference.found],
+  );
+  const day = months.length > 0 ? minDate(monthEnd(difference.found), today) : today;
   const audit = (action: string) =>
     recordAudit(client, {
       actor,
@@ -185,7 +205,7 @@ export async function settleDifference(
     const who = approver === "cfo" ? "CFO" : "controller";
     return { ok: false, reason: `The ${who} must approve this entry of ${formatCents(amount)}.` };
   }
-  const entryNumber = await close(client, today, difference, [
+  const entryNumber = await close(client, day, difference, [
     debit("processingFees", amount, difference.kind),
     credit(difference.kind === "bank line" ? "cash" : "clearing", amount),
   ]);

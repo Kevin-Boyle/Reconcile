@@ -20,10 +20,12 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("the bank", () => {
   beforeEach(restoreStart);
   afterAll(() => getPool().end());
 
-  it("starts with card payouts in the history and nothing to explain", async () => {
+  it("starts with card payouts in the history and one bank fee to explain", async () => {
     const { rows } = await getPool().query("select count(*)::int as count from company.payouts");
     expect(rows[0].count).toBeGreaterThan(20);
-    expect(await listDifferences(getPool())).toEqual([]);
+    expect(await listDifferences(getPool())).toMatchObject([
+      { kind: "bank line", amount: -4215, found: "2026-07-30", status: "open" },
+    ]);
     expect(await failed()).toEqual([]);
     expect(cardFee(100_000)).toBe(2930);
   });
@@ -38,7 +40,9 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("the bank", () => {
     expect(await settle(fee?.id, "fee", "controller")).toMatchObject({ ok: true });
     expect(await settle(fee?.id, "fee", "controller")).toMatchObject({ ok: false });
     const totals = await bankTotals(getPool());
-    expect(totals.bank).toBe(totals.cash);
+    // The fee from July still waits.
+    expect(totals.bank).toBe(totals.cash + totals.unexplained);
+    expect(totals.unexplained).toBe(-4215);
     expect(await failed()).toEqual([]);
   });
 
@@ -49,7 +53,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("the bank", () => {
     expect(await failed()).toEqual([]);
     expect(await settle(short?.id, "ask", "billing_specialist")).toMatchObject({ ok: true });
     await transaction((client) => runDay(client, addDays(FIRST_DAY, 1)));
-    const [after] = await listDifferences(getPool());
+    const after = (await listDifferences(getPool())).find((item) => item.id === short?.id);
     expect(after).toMatchObject({ status: "closed", amount: 4000 });
     expect((await bankTotals(getPool())).missing).toBe(0);
     expect(await failed()).toEqual([]);

@@ -20,6 +20,21 @@ export function appAddress(text = process.env.BETTER_AUTH_URL): URL {
 
 export const isThisComputer = (url: URL) => ["localhost", "127.0.0.1"].includes(url.hostname);
 
+/**
+ * Reads a setting that is "samples" for the shared demo and "account" for a private copy.
+ * Real records must never be on a server that anyone can sign in to.
+ */
+export function usesAccount(name: string, text = process.env[name]): boolean {
+  if (text && text !== "samples" && text !== "account") {
+    throw new Error(`${name} must be samples or account.`);
+  }
+  if (text !== "account") return false;
+  if (allowedEmails().length === 0) {
+    throw new Error("Set ALLOWED_EMAILS before you connect a real account.");
+  }
+  return true;
+}
+
 /** The only people who can sign in, if this is set. A private copy of the app needs it. */
 export const allowedEmails = (text = process.env.ALLOWED_EMAILS ?? ""): string[] =>
   text

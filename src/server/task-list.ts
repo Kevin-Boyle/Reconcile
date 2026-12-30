@@ -20,6 +20,11 @@ export const TASKS = {
     why: "You are the controller, who accepts terms that are not standard.",
     todo: "Let the agent read the contract if it has not, check the terms against the clauses, then confirm or reject. The contract and the CRM disagree in one place.",
   },
+  close: {
+    title: "Close the books for July",
+    why: "You are the controller. The CFO signs off at the end, so change your role for the last step.",
+    todo: "Stop new entries, explain the bank fee, accept the text on the large movements, then sign off as the CFO.",
+  },
 } as const;
 
 export type TaskKind = keyof typeof TASKS;

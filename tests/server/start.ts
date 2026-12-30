@@ -25,6 +25,7 @@ const TABLES = [
   "day_checks",
   "late_charges",
   "bank_lines",
+  "differences",
   "connections",
   "mappings",
   "exceptions",

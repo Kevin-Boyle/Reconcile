@@ -7,6 +7,7 @@ import {
   runCashMatching,
 } from "@/agents/cash-matching";
 import { costMicros, DEFAULT_MODEL, NO_USAGE, type TokenUsage } from "@/agents/models";
+import type { IsoDate } from "@/core/dates";
 import { matchPayment, setsThatAddUp } from "@/core/matching";
 import { alderFinch } from "@/demo/alder-finch";
 import { exampleEvidence, exampleSummary } from "@/demo/alder-finch-example";
@@ -113,7 +114,7 @@ export async function finishRun(
 
 /** If the server stopped during a run, that run must not block the record. */
 export async function endInterruptedRuns(
-  column: "payment_id" | "order_id",
+  column: "payment_id" | "order_id" | "month",
   id: string,
 ): Promise<void> {
   await getPool().query(
@@ -306,6 +307,7 @@ export interface SavedRun {
   id: string;
   paymentId: string | null;
   orderId: string | null;
+  month: IsoDate | null;
   status: string;
   isExample: boolean;
   model: string | null;
@@ -328,6 +330,7 @@ export async function getRun(id: string): Promise<SavedRun | null> {
     id: row.id,
     paymentId: row.payment_id,
     orderId: row.order_id,
+    month: row.month,
     status: row.status,
     isExample: row.is_example,
     model: row.model,

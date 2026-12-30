@@ -1,16 +1,19 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { defaultAccounts } from "@/accounting/samples";
 import { findExceptions } from "@/core/contract-reading";
-import { addDays, type IsoDate } from "@/core/dates";
+import { addDays, addMonths, type IsoDate, monthEnd, monthStart } from "@/core/dates";
 import { DEFAULT_MAPPINGS } from "@/crm/mapping";
 import { alderFinch } from "@/demo/alder-finch";
 import { demoCustomers } from "@/demo/customers";
+import { chargeBankFee } from "./bank";
 import { applyByRules, issueServiceInvoice, lockCompany, receivePayment } from "./cash";
 import type { Client } from "./db";
 import { FIRST_INVOICE } from "./ledger";
 import { recordExceptions } from "./orders";
 import { FIRST_DAY, prepareTrouble, recordChecks, runDay, sendPayment } from "./simulator";
 
+const WIRE_FEE = { amount: 4215, description: "INTERNATIONAL WIRE FEE" };
 const HISTORY_STARTS: IsoDate = "2025-03-01";
 
 /**
@@ -53,8 +56,15 @@ export async function resetCompany(client: Client): Promise<void> {
   }
 
   const tour = tourEvents(client, customerId);
+  // The last ended month stays open, so that visitors have one to close.
+  const openMonth = addMonths(monthStart(FIRST_DAY), -1);
+  const lastDay = monthEnd(openMonth);
   for (let day = HISTORY_STARTS; day <= FIRST_DAY; day = addDays(day, 1)) {
+    if (day === monthStart(day) && day <= openMonth) await lockMonthBefore(client, day);
+    // The bank took this fee, and nothing in the ledger explains it yet.
+    if (day === addDays(lastDay, -1)) await chargeBankFee(client, day, WIRE_FEE);
     await runDay(client, day);
+    if (day === lastDay) await recordChecks(client, day);
     for (const run of tour.get(day) ?? []) await run();
   }
   // The queue also starts with a short payment and a duplicate.
@@ -73,11 +83,19 @@ export async function resetCompany(client: Client): Promise<void> {
       [customerId, addDays(last.due, 9), last.balance, `ACH ${last.number}`, [last.number]],
     );
   }
-  await client.query("insert into company.connections values ('crm', 'salesforce', true)");
+  await client.query(
+    "insert into company.connections values ('crm', 'salesforce', true), ('books', 'quickbooks', true)",
+  );
   for (const [vendor, mapping] of Object.entries(DEFAULT_MAPPINGS)) {
     await client.query("insert into company.mappings values ($1, 1, $2)", [
       vendor,
       JSON.stringify(mapping),
+    ]);
+  }
+  for (const vendor of ["quickbooks", "netsuite"] as const) {
+    await client.query("insert into company.mappings values ($1, 1, $2)", [
+      vendor,
+      JSON.stringify(defaultAccounts(vendor)),
     ]);
   }
   for (const { contract } of demoCustomers) {
@@ -88,6 +106,15 @@ export async function resetCompany(client: Client): Promise<void> {
     });
   }
   await recordChecks(client, FIRST_DAY);
+}
+
+async function lockMonthBefore(client: Client, day: IsoDate): Promise<void> {
+  for (const status of ["closing", "locked"]) {
+    await client.query("update company.periods set status = $1 where month = $2", [
+      status,
+      addMonths(day, -1),
+    ]);
+  }
 }
 
 async function addCustomer(client: Client, name: string): Promise<number> {

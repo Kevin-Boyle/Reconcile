@@ -14,22 +14,11 @@ import {
 import { readSalesforce } from "@/crm/salesforce";
 import { sampleSender } from "@/crm/samples";
 import { type Actor, type DecisionResult, getToday, lockCompany, recordAudit } from "./cash";
-import { allowedEmails } from "./config";
+import { usesAccount } from "./config";
 import type { Client, Db } from "./db";
 import { getSecret, requireSecret } from "./secrets";
 
-/** The setting CRM_DATA is "samples" for the shared demo and "account" for a private copy. */
-export function usesRealAccount(text = process.env.CRM_DATA): boolean {
-  if (text && text !== "samples" && text !== "account") {
-    throw new Error("CRM_DATA must be samples or account.");
-  }
-  if (text !== "account") return false;
-  // Real customer records must never be on a server that anyone can sign in to.
-  if (allowedEmails().length === 0) {
-    throw new Error("Set ALLOWED_EMAILS before you connect a real CRM account.");
-  }
-  return true;
-}
+export const usesRealAccount = (text?: string) => usesAccount("CRM_DATA", text);
 
 /** Sends a request and never puts the reply or the token in an error. */
 async function request(address: string, init: RequestInit): Promise<unknown> {
@@ -122,7 +111,7 @@ export async function getMapping(
   return rows[0];
 }
 
-const CONTROLLER_ONLY = "Only the controller can change a connection.";
+export const CONTROLLER_ONLY = "Only the controller can change a connection.";
 
 /** Switches the CRM on or off, or changes the vendor. Imported orders stay. */
 export async function changeConnection(

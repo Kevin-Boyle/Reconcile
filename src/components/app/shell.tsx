@@ -15,6 +15,7 @@ const MENU: { href: string; label: string; also?: string }[] = [
   { href: "/app/orders", label: "Orders" },
   { href: "/app/contracts", label: "Contracts", also: "/app/invoices" },
   { href: "/app/bank", label: "Bank" },
+  { href: "/app/close", label: "Close" },
   { href: "/app/reports", label: "Reports" },
   { href: "/app/ledger", label: "Ledger" },
   { href: "/app/connections", label: "Connections" },
