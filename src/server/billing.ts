@@ -1,10 +1,16 @@
-import { type Charge, draftInvoice, type InvoiceDraft, usageCharge } from "@/core/billing";
+import {
+  billingPeriods,
+  type Charge,
+  draftInvoice,
+  type InvoiceDraft,
+  usageCharge,
+} from "@/core/billing";
 import type { Contract } from "@/core/contract";
 import { addDays, addMonths, formatDate, type IsoDate, monthEnd, monthStart } from "@/core/dates";
 import { lateCharge, lateChargeLine } from "@/core/late-charges";
 import { credit, debit, invoiceEntry, revenueEntry } from "@/core/ledger";
 import { type Cents, formatCents, formatCount, sum } from "@/core/money";
-import { earnedIn } from "@/core/revenue";
+import { earnedIn, earnedThrough } from "@/core/revenue";
 import { type Actor, type DecisionResult, getToday, lockCompany, recordAudit } from "./cash";
 import {
   type ContractRecord,
@@ -239,6 +245,43 @@ export async function runBilling(
     }
   }
   return result;
+}
+
+/**
+ * Brings a new contract up to date if it began before today. A closed month does not
+ * change, so what the contract earned in it is recorded today. The usage before today
+ * was never metered, so it is not billed.
+ */
+export async function catchUpContract(client: Client, record: ContractRecord): Promise<void> {
+  const { contract } = record;
+  const today = await getToday(client);
+  const through = recordedThrough(today);
+  if (contract.start <= through) {
+    const entry = revenueEntry({
+      date: today,
+      description: `Earned before it was confirmed, ${contract.id}`,
+      fixed: earnedThrough(contract, through),
+      usage: 0,
+      deferred: 0,
+    });
+    if (entry) {
+      await postEntry(client, entry, {
+        type: "revenue",
+        id: `${contract.id} start`,
+        contractId: contract.id,
+      });
+    }
+  }
+  for (const { start } of billingPeriods(contract)) {
+    if (start > today) break;
+    const prepared = await prepareDraft(client, contract, start, today);
+    if (prepared.draft.total > 0) await issue(client, record, start, prepared);
+  }
+}
+
+/** Gives the last date through which revenue is recorded. */
+export function recordedThrough(today: IsoDate): IsoDate {
+  return monthEnd(today) === today ? today : addDays(monthStart(today), -1);
 }
 
 /** On the last day of a month, records what each contract earned in the month. */

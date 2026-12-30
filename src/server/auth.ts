@@ -5,7 +5,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 import type { Actor } from "./cash";
-import { appAddress, isThisComputer } from "./config";
+import { allowedEmails, appAddress, isThisComputer } from "./config";
 import { getPool } from "./db";
 import type { Role } from "./roles";
 import { getSecret, requireSecret } from "./secrets";
@@ -89,6 +89,13 @@ export interface Visitor {
 export const getVisitor = cache(async (): Promise<Visitor | null> => {
   const session = await getAuth().api.getSession({ headers: await headers() });
   if (!session) return null;
+  const allowed = allowedEmails();
+  if (
+    allowed.length > 0 &&
+    !(session.user.emailVerified && allowed.includes(session.user.email.toLowerCase()))
+  ) {
+    return null;
+  }
   const pool = getPool();
   await pool.query(
     `insert into public.visitors (user_id)

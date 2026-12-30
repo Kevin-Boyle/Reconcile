@@ -1,7 +1,10 @@
 import { alderFinch } from "@/demo/alder-finch";
+import { harrowVale } from "@/demo/crm-orders";
 import { decideDispute, listDisputes, openDispute } from "./adjustments";
 import { type Actor, type DecisionResult, lockCompany } from "./cash";
+import { getConnection, getMapping, readOrders, saveOrders, usesRealAccount } from "./crm";
 import type { Client, Db } from "./db";
+import { listOrders } from "./orders";
 import type { Role } from "./roles";
 import type { TaskKind } from "./task-list";
 
@@ -9,6 +12,7 @@ const ROLE: Record<TaskKind, Role> = {
   transfer: "billing_specialist",
   credit: "controller",
   order: "account_owner",
+  contract: "controller",
 };
 
 /** Gives the page of a task and the role that it needs. It makes the work if nothing waits. */
@@ -21,6 +25,10 @@ export async function startTask(
   if (kind === "transfer") return { role, href: `/app/payments/${alderFinch.bankLine}` };
   if (kind === "order") return { role, href: "/app/contracts/C-0308" };
   await lockCompany(client);
+  if (kind === "contract") {
+    const id = await findTaskOrder(client, visitorNumber);
+    return id ? { role, href: `/app/orders/${id}` } : null;
+  }
   const id = (await waitingCredit(client)) ?? (await prepareCredit(client, visitorNumber));
   return id ? { role, href: `/app/corrections/${id}` } : null;
 }
@@ -31,6 +39,24 @@ export async function isTransferDone(db: Db): Promise<boolean> {
     alderFinch.bankLine,
   ]);
   return rows[0]?.unapplied === 0;
+}
+
+/** Finds the sample order with unusual terms. It imports the sample orders if nobody did. */
+async function findTaskOrder(client: Client, visitorNumber: number): Promise<string | null> {
+  const find = async () => {
+    const orders = await listOrders(client);
+    const matches = orders.filter((order) => order.order?.customer === harrowVale.customer);
+    return (matches.find((order) => ["new", "read"].includes(order.status)) ?? matches[0])?.id;
+  };
+  const id = await find();
+  if (id || usesRealAccount()) return id ?? null;
+  const { isOn, vendor } = await getConnection(client);
+  if (!isOn) return null;
+  const { mapping, version } = await getMapping(client, vendor);
+  const actor: Actor = { visitorNumber, role: "billing_specialist" };
+  const sources = await readOrders(vendor, mapping);
+  await saveOrders(client, { vendor, version, sources, actor });
+  return (await find()) ?? null;
 }
 
 async function waitingCredit(client: Client): Promise<string | null> {

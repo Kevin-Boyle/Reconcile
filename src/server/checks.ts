@@ -1,9 +1,10 @@
 import { recurringCharges } from "@/core/billing";
-import { addDays, type IsoDate, monthEnd, monthStart } from "@/core/dates";
+import type { IsoDate } from "@/core/dates";
 import type { AccountKey } from "@/core/ledger";
 import { type Cents, sum } from "@/core/money";
 import { earnedThrough } from "@/core/revenue";
 import { bankTotals } from "./bank";
+import { recordedThrough } from "./billing";
 import { getToday } from "./cash";
 import { contractBalances, listContracts, NO_BALANCES, periodStarting } from "./contracts";
 import { type Db, getPool } from "./db";
@@ -12,11 +13,6 @@ import { FIRST_INVOICE } from "./ledger";
 export interface BookCheck {
   label: string;
   passed: boolean;
-}
-
-/** Gives the last date through which revenue is recorded. */
-function recordedThrough(today: IsoDate): IsoDate {
-  return monthEnd(today) === today ? today : addDays(monthStart(today), -1);
 }
 
 /** Compares the ledger with each contract. */

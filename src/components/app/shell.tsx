@@ -12,10 +12,12 @@ import { TaskBanner } from "./tasks";
 
 const MENU: { href: string; label: string; also?: string }[] = [
   { href: "/app", label: "Queue" },
+  { href: "/app/orders", label: "Orders" },
   { href: "/app/contracts", label: "Contracts", also: "/app/invoices" },
   { href: "/app/bank", label: "Bank" },
   { href: "/app/reports", label: "Reports" },
   { href: "/app/ledger", label: "Ledger" },
+  { href: "/app/connections", label: "Connections" },
   { href: "/app/simulator", label: "Simulator" },
 ];
 

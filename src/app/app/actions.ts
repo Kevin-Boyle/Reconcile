@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
+import { isVendor, VENDORS } from "@/crm/order";
 import {
   type AdjustmentKind,
   decideAdjustment,
@@ -24,7 +25,18 @@ import {
   matchByHand,
   rejectMatch,
 } from "@/server/cash";
+import {
+  changeConnection,
+  getConnection,
+  getMapping,
+  type ImportResult,
+  mappingInput,
+  readOrders,
+  saveMapping,
+  saveOrders,
+} from "@/server/crm";
 import { type Client, getPool, transaction } from "@/server/db";
+import { decideOrder, decideTwin, requestReading } from "@/server/orders";
 import { isRole, type Role } from "@/server/roles";
 import { advanceClock, isTrouble, makeTrouble } from "@/server/simulator";
 import { isTask } from "@/server/task-list";
@@ -33,7 +45,9 @@ import { startTask } from "@/server/tasks";
 // The browser can call every function in this file with any value. Each one
 // checks who is calling and what they sent.
 
-const SIGNED_OUT: DecisionResult = { ok: false, reason: "Your sign-in ended. Sign in again." };
+const SIGNED_OUT_REASON = "Your sign-in ended. Sign in again.";
+const SIGNED_OUT: DecisionResult = { ok: false, reason: SIGNED_OUT_REASON };
+const READ_ONLY = "An auditor can read everything and change nothing.";
 
 const approval = z.object({
   proposalId: z.uuid(),
@@ -195,7 +209,7 @@ export async function askAgent(input: unknown): Promise<DecisionResult> {
   const parsed = z.object({ paymentId: z.string().max(40) }).safeParse(input);
   if (!parsed.success) return { ok: false, reason: "The request was not valid." };
   if (visitor.actor.role === "auditor") {
-    return { ok: false, reason: "An auditor can read everything and change nothing." };
+    return { ok: false, reason: READ_ONLY };
   }
   const result = await requestMatch(parsed.data.paymentId, {
     id: visitor.userId,
@@ -205,6 +219,57 @@ export async function askAgent(input: unknown): Promise<DecisionResult> {
   return result;
 }
 
+export async function connectCrm(input: unknown): Promise<DecisionResult> {
+  const schema = z.object({ vendor: z.string().refine(isVendor), isOn: z.boolean() });
+  return change(schema, input, changeConnection);
+}
+
+export async function approveMapping(input: unknown): Promise<DecisionResult> {
+  return change(mappingInput, input, saveMapping);
+}
+
+/** Reads the orders of the CRM that is on, then saves them. */
+export async function importOrders(): Promise<ImportResult> {
+  const visitor = await getVisitor();
+  if (!visitor) return { ok: false, reason: SIGNED_OUT_REASON };
+  const { actor } = visitor;
+  if (actor.role === "auditor") return { ok: false, reason: READ_ONLY };
+  const { isOn, vendor } = await getConnection(getPool());
+  if (!isOn) return { ok: false, reason: "The CRM is off. A controller can switch it on." };
+  const { mapping, version } = await getMapping(getPool(), vendor);
+  try {
+    const sources = await readOrders(vendor, mapping);
+    return await transaction((client) => saveOrders(client, { vendor, version, sources, actor }));
+  } catch (error) {
+    console.error("The import failed.", error);
+    return { ok: false, reason: `${VENDORS[vendor]} did not give its orders. Try again later.` };
+  } finally {
+    revalidatePath("/app", "layout");
+  }
+}
+
+export async function readContract(input: unknown): Promise<DecisionResult> {
+  const visitor = await getVisitor();
+  if (!visitor) return SIGNED_OUT;
+  const parsed = z.object({ id: z.uuid() }).safeParse(input);
+  if (!parsed.success) return { ok: false, reason: "The request was not valid." };
+  if (visitor.actor.role === "auditor") return { ok: false, reason: READ_ONLY };
+  const result = await requestReading(parsed.data.id, {
+    id: visitor.userId,
+    actor: visitor.actor,
+  });
+  revalidatePath("/app", "layout");
+  return result;
+}
+
+export async function confirmOrder(input: unknown): Promise<DecisionResult> {
+  return change(z.object({ id: z.uuid(), approve: z.boolean() }), input, decideOrder);
+}
+
+export async function settleTwin(input: unknown): Promise<DecisionResult> {
+  return change(z.object({ id: z.uuid(), isSame: z.boolean() }), input, decideTwin);
+}
+
 /** Gives the visitor the role of a task and opens its page. */
 export async function beginTask(kind: unknown): Promise<DecisionResult> {
   const visitor = await getVisitor();
@@ -212,7 +277,10 @@ export async function beginTask(kind: unknown): Promise<DecisionResult> {
   if (!isTask(kind)) return { ok: false, reason: "The request was not valid." };
   const task = await transaction((client) => startTask(client, kind, visitor.actor.visitorNumber));
   if (!task) {
-    return { ok: false, reason: "No invoice fits this task now. Move the clock and try again." };
+    return {
+      ok: false,
+      reason: "No record fits this task now. Move the clock, or check that the CRM is on.",
+    };
   }
   await saveRole(visitor.userId, task.role);
   revalidatePath("/app", "layout");

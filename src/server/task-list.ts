@@ -15,6 +15,11 @@ export const TASKS = {
     why: "You are the account owner, who asks the customer for a new order in time.",
     todo: "Compare the purchase order with what the customer pays each month, then answer below.",
   },
+  contract: {
+    title: "Confirm the terms that the agent read from a contract",
+    why: "You are the controller, who accepts terms that are not standard.",
+    todo: "Let the agent read the contract if it has not, check the terms against the clauses, then confirm or reject. The contract and the CRM disagree in one place.",
+  },
 } as const;
 
 export type TaskKind = keyof typeof TASKS;

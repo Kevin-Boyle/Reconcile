@@ -1,14 +1,17 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { OrderTag, orderTask } from "@/components/app/order-status";
 import { TaskList } from "@/components/app/tasks";
 import { PageHeader, Panel, PanelTitle, RowHead, Table, Tag, Td, Th } from "@/components/ui";
 import { formatDate } from "@/core/dates";
 import { formatCents } from "@/core/money";
+import { orderTotal } from "@/crm/order";
 import { listDisputes, listWaitingAdjustments } from "@/server/adjustments";
 import { requireVisitor } from "@/server/auth";
 import { listDifferences } from "@/server/bank";
 import { listDrafts } from "@/server/billing";
 import { getPool } from "@/server/db";
+import { isWaiting, listOrders } from "@/server/orders";
 import { getActivity, getQueue } from "@/server/queue";
 import { isRole, ROLES } from "@/server/roles";
 import { isTransferDone } from "@/server/tasks";
@@ -19,7 +22,7 @@ export default async function QueuePage() {
   // Each page checks the sign-in itself. Next.js can send a page without its layout.
   await requireVisitor();
   const pool = getPool();
-  const [items, drafts, corrections, disputes, differences, activity, transferDone] =
+  const [items, drafts, corrections, disputes, differences, activity, transferDone, all] =
     await Promise.all([
       getQueue(pool),
       listDrafts(pool),
@@ -28,9 +31,16 @@ export default async function QueuePage() {
       listDifferences(pool, true),
       getActivity(pool),
       isTransferDone(pool),
+      listOrders(pool),
     ]);
+  const orders = all.filter(isWaiting);
   const count =
-    items.length + drafts.length + corrections.length + disputes.length + differences.length;
+    items.length +
+    drafts.length +
+    corrections.length +
+    disputes.length +
+    differences.length +
+    orders.length;
   return (
     <>
       <PageHeader title="Queue">
@@ -101,6 +111,20 @@ export default async function QueuePage() {
                   </Td>
                   <Td className="hidden sm:table-cell">{formatDate(item.opened)}</Td>
                   <Td right>{formatCents(item.amount)}</Td>
+                </tr>
+              ))}
+              {orders.map((item) => (
+                <tr key={item.id}>
+                  <RowHead>
+                    <Link href={`/app/orders/${item.id}`} className="font-medium">
+                      {orderTask(item)}
+                    </Link>
+                  </RowHead>
+                  <Td>
+                    <OrderTag order={item} />
+                  </Td>
+                  <Td className="hidden sm:table-cell">{formatDate(item.imported)}</Td>
+                  <Td right>{item.order && formatCents(orderTotal(item.order))}</Td>
                 </tr>
               ))}
               {differences.map((item) => (

@@ -6,7 +6,7 @@ import {
   PROMPT_VERSION,
   runCashMatching,
 } from "@/agents/cash-matching";
-import { costMicros, DEFAULT_MODEL, NO_USAGE } from "@/agents/models";
+import { costMicros, DEFAULT_MODEL, NO_USAGE, type TokenUsage } from "@/agents/models";
 import { matchPayment, setsThatAddUp } from "@/core/matching";
 import { alderFinch } from "@/demo/alder-finch";
 import { exampleEvidence, exampleSummary } from "@/demo/alder-finch-example";
@@ -57,6 +57,71 @@ async function reserveLiveRun(userId: string): Promise<boolean> {
     );
     return true;
   });
+}
+
+/**
+ * Runs an agent if a key is set and the limits allow it. The result is null if not,
+ * and then the caller can use a written example.
+ */
+export async function runLive<Run extends { usage: TokenUsage }>(
+  runId: string,
+  userId: string,
+  promptVersion: string,
+  work: (client: Anthropic) => Promise<Run>,
+): Promise<Run | null> {
+  if (!(await reserveLiveRun(userId))) return null;
+  const pool = getPool();
+  await pool.query(
+    `update company.agent_runs set is_example = false, model = $2, prompt_version = $3
+     where id = $1`,
+    [runId, DEFAULT_MODEL, promptVersion],
+  );
+  const run = await work(
+    new Anthropic({ apiKey: requireSecret("ANTHROPIC_API_KEY"), timeout: 90_000, maxRetries: 1 }),
+  );
+  await pool.query(
+    `update public.agent_usage set cost_micros = cost_micros + $2
+     where user_id = $1 and day = current_date`,
+    [userId, costMicros(DEFAULT_MODEL, run.usage) - RUN_RESERVE_MICROS],
+  );
+  return run;
+}
+
+/** Saves how a run ended. The result is false if the daily reset removed the run. */
+export async function finishRun(
+  client: Client,
+  runId: string,
+  run: { steps: AgentStep[]; usage: TokenUsage },
+  status: string,
+  outcome: string,
+): Promise<boolean> {
+  const saved = await client.query(
+    `update company.agent_runs set status = $2, steps = $3, outcome = $4, input_tokens = $5,
+       output_tokens = $6, cost_micros = $7, finished_at = now() where id = $1`,
+    [
+      runId,
+      status,
+      JSON.stringify(run.steps),
+      outcome,
+      run.usage.input + run.usage.cacheRead + run.usage.cacheWrite,
+      run.usage.output,
+      costMicros(DEFAULT_MODEL, run.usage),
+    ],
+  );
+  return saved.rowCount !== 0;
+}
+
+/** If the server stopped during a run, that run must not block the record. */
+export async function endInterruptedRuns(
+  column: "payment_id" | "order_id",
+  id: string,
+): Promise<void> {
+  await getPool().query(
+    `update company.agent_runs
+     set status = 'failed', outcome = 'The run was interrupted.', finished_at = now()
+     where ${column} = $1 and status = 'running' and started_at < now() - interval '10 minutes'`,
+    [id],
+  );
 }
 
 /** The example for the tour payment. It is written by hand and labelled as an example. */
@@ -130,21 +195,8 @@ async function saveRun(
     result = { kind: "failed", reason: "A person matched this payment while the agent worked." };
   }
   const status = { proposal: "proposed", ask: "passed to a person", failed: "failed" }[result.kind];
-  const saved = await client.query(
-    `update company.agent_runs set status = $2, steps = $3, outcome = $4, input_tokens = $5,
-       output_tokens = $6, cost_micros = $7, finished_at = now() where id = $1`,
-    [
-      runId,
-      status,
-      JSON.stringify(run.steps),
-      result.kind === "proposal" ? result.proposal.summary : result.reason,
-      run.usage.input + run.usage.cacheRead + run.usage.cacheWrite,
-      run.usage.output,
-      costMicros(DEFAULT_MODEL, run.usage),
-    ],
-  );
-  // The daily reset removes the runs that were in progress.
-  if (saved.rowCount === 0) return false;
+  const outcome = result.kind === "proposal" ? result.proposal.summary : result.reason;
+  if (!(await finishRun(client, runId, run, status, outcome))) return false;
   if (result.kind === "proposal") {
     const { proposal } = result;
     const key = [...proposal.invoices].sort().join();
@@ -213,13 +265,7 @@ export async function requestMatch(
     return { ok: false, reason: "The rules can match this payment without the agent." };
   }
 
-  // If the server stopped during a run, that run must not block the payment.
-  await pool.query(
-    `update company.agent_runs
-     set status = 'failed', outcome = 'The run was interrupted.', finished_at = now()
-     where payment_id = $1 and status = 'running' and started_at < now() - interval '10 minutes'`,
-    [paymentId],
-  );
+  await endInterruptedRuns("payment_id", paymentId);
   // Start the run before the limit check, so a second click cannot use a run.
   const runId = await startRun(paymentId);
   if (!runId) {
@@ -228,26 +274,10 @@ export async function requestMatch(
 
   let run: AgentRun | null = null;
   try {
-    if (await reserveLiveRun(user.id)) {
-      await pool.query(
-        `update company.agent_runs set is_example = false, model = $2, prompt_version = $3
-         where id = $1`,
-        [runId, DEFAULT_MODEL, PROMPT_VERSION],
-      );
-      const client = new Anthropic({
-        apiKey: requireSecret("ANTHROPIC_API_KEY"),
-        timeout: 90_000,
-        maxRetries: 1,
-      });
-      run = await runCashMatching(client, DEFAULT_MODEL, records);
-      await pool.query(
-        `update public.agent_usage set cost_micros = cost_micros + $2
-         where user_id = $1 and day = current_date`,
-        [user.id, costMicros(DEFAULT_MODEL, run.usage) - RUN_RESERVE_MICROS],
-      );
-    } else {
-      run = exampleRun(records);
-    }
+    run =
+      (await runLive(runId, user.id, PROMPT_VERSION, (client) =>
+        runCashMatching(client, DEFAULT_MODEL, records),
+      )) ?? exampleRun(records);
   } catch (error) {
     console.error("The cash matching agent failed.", error);
   }
@@ -274,7 +304,8 @@ export async function requestMatch(
 
 export interface SavedRun {
   id: string;
-  paymentId: string;
+  paymentId: string | null;
+  orderId: string | null;
   status: string;
   isExample: boolean;
   model: string | null;
@@ -296,6 +327,7 @@ export async function getRun(id: string): Promise<SavedRun | null> {
   return {
     id: row.id,
     paymentId: row.payment_id,
+    orderId: row.order_id,
     status: row.status,
     isExample: row.is_example,
     model: row.model,

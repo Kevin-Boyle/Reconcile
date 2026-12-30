@@ -19,3 +19,11 @@ export function appAddress(text = process.env.BETTER_AUTH_URL): URL {
 }
 
 export const isThisComputer = (url: URL) => ["localhost", "127.0.0.1"].includes(url.hostname);
+
+/** The only people who can sign in, if this is set. A private copy of the app needs it. */
+export const allowedEmails = (text = process.env.ALLOWED_EMAILS ?? ""): string[] =>
+  text
+    .toLowerCase()
+    .split(",")
+    .map((email) => email.trim())
+    .filter(Boolean);

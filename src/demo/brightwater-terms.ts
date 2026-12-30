@@ -1,7 +1,4 @@
-export interface Clause {
-  number: string;
-  text: string;
-}
+import type { Clause } from "@/core/contract-reading";
 
 export const clauses: Clause[] = [
   {

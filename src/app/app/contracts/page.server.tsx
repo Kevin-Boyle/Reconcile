@@ -22,7 +22,8 @@ export default async function ContractsPage() {
     <>
       <PageHeader title="Contracts">
         {rows.length} contracts with {formatWhole(sum(rows.map((row) => row.arr)))} of annual
-        recurring revenue (ARR). Usage charges are not in ARR.
+        recurring revenue (ARR). Usage charges are not in ARR.{" "}
+        <Link href="/app/contracts/exceptions">See the terms that are not standard</Link>
       </PageHeader>
       <Panel className="overflow-hidden">
         <Table label="Contracts">
