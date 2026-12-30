@@ -139,3 +139,21 @@ Code finds each account that moved by at least $1,000 and 10%, and its largest c
 The ledger here is the record that counts. A month is sent only after it is locked, so the copy never needs a change. Each entry has a key that stays the same. QuickBooks gets it as the request id and gives its first reply again. NetSuite gets it as the external id, and the app looks for it before it sends. A lost reply therefore causes no duplicate.
 
 An entry that the package refuses is shown with the reason, and the others continue. The demo has a sample of each package with its own records and the same rules for an entry, so the code that sends is the code that a real account would use.
+
+## The agent reads a bill, and code compares it
+
+The agent copies what a PDF bill says and nothing more. Code checks that each value is on the bill, then compares the bill with the order and the deliveries. A bill that agrees on every item, quantity, price and bank account is approved without a person, because no judgment is left. An electronic bill needs no reading, so no model is called for it. Without an API key, code takes the values from the source of the sample bill, and the page says so.
+
+There is no tolerance. A price that is one cent off is held, also if it is lower. Many companies allow a small difference, and a limit is easy to add. This demo shows each case instead.
+
+## A held bill has three answers
+
+The controller can pay for what arrived at the lower price, or reject the bill. If only the price or the bank account differs, the bill can also be accepted as it is. The controller does this up to $5,000 above the order, and the CFO above that. The supplier then sends a new bill for anything that is still owed. These limits, and $25,000 for an order or a payment run, are assumptions.
+
+A payment always goes to the bank account on file. A bill that names another account is a common kind of fraud, so the bill cannot change where the money goes. No page changes the account on file.
+
+## The cost counts when the goods arrive
+
+A delivery posts its cost at the price on the order, against an account for deliveries that are not billed yet. The bill clears that account. A month therefore holds its costs even if the bill comes later, and the close needs no separate estimate. If a different price is accepted, the difference is a cost of the day of the approval.
+
+All equipment is an expense. A laptop costs less than the limit above which many companies record an asset, and the demo has no fixed assets, payroll or taxes.

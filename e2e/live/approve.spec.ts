@@ -82,7 +82,7 @@ test("a visitor breaks it, fixes it by hand and moves the clock", async ({ brows
   await expect(page.getByText(/It is now Aug 31, 2026/)).toBeVisible();
 
   await page.getByRole("link", { name: "See the checks on the books" }).click();
-  await expect(page.getByRole("row", { name: /Aug 31, 2026/ })).toContainText("All 11 passed");
+  await expect(page.getByRole("row", { name: /Aug 31, 2026/ })).toContainText("All 13 passed");
   await expect(page.getByText("Failed:")).toHaveCount(0);
 });
 
@@ -103,6 +103,9 @@ test("the signed-in pages fit a phone", async ({ browser }) => {
     "/app/connections",
     "/app/connections/mapping",
     "/app/contracts/exceptions",
+    "/app/purchasing",
+    "/app/purchasing/bills/40",
+    "/app/purchasing/orders/PO-5107",
     "/app/close",
     "/app/close/2026-07-01",
     "/app/connections/accounts",
@@ -346,4 +349,59 @@ test("July closes from start to sign-off, and its copy has no duplicates", async
   );
   await page.goto("/checks");
   await expect(page.getByText("Failed:")).toHaveCount(0);
+});
+
+test("a bill that does not match is explained, resolved and paid", async ({ browser }) => {
+  const page = await visitor(browser, "buyer");
+  await page.getByRole("button", { name: "Start: Resolve a bill" }).click();
+  await page.getByRole("button", { name: "Ask the agent to read it" }).click();
+  await expect(page.getByText("Why this bill was held")).toBeVisible();
+  await expect(page.getByText(/costs \$1,310 on the bill and \$1,240 on the order/)).toBeVisible();
+  const pdf = await page.context().request.get(new URL("pdf", `${page.url().split("?")[0]}/`).href);
+  expect(pdf.headers()["content-type"]).toBe("application/pdf");
+  await page.getByRole("button", { name: /^Approve \$/ }).click();
+  await expect(page.getByText(/^Ledger entry JE-/)).toBeVisible();
+
+  await page.getByRole("link", { name: "Purchasing", exact: true }).first().click();
+  await page.getByLabel("Role").selectOption({ label: "Billing specialist" });
+    await expect(page.getByRole("checkbox", { name: /PD-2041/ })).toBeChecked();
+  for (const box of await page.getByRole("checkbox", { name: /Tamsin|Bramley|Orrin/ }).all()) {
+    await box.uncheck();
+  }
+  await page.getByRole("button", { name: /^Prepare a payment/ }).click();
+  await expect(page.getByText("Only the controller can decide this.")).toBeVisible();
+  await page.getByLabel("Role").selectOption({ label: "Controller" });
+  await expect(page.getByRole("button", { name: "Approve and pay" })).toBeEnabled();
+  await page.getByRole("button", { name: "Approve and pay" }).click();
+  await expect(page.getByText("Approve and pay")).toHaveCount(0);
+  await page.getByRole("link", { name: /Pennant Devices, PD-2041/ }).click();
+  await expect(page.getByText(/to the account that ends in 9921/)).toBeVisible();
+  await page.goto("/checks");
+  await expect(page.getByText("Failed:")).toHaveCount(0);
+});
+
+test("a false bill is held, and an order needs a second role", async ({ browser }) => {
+  const page = await visitor(browser, "careful");
+  await page.getByRole("link", { name: "Simulator" }).click();
+  await page.getByRole("button", { name: "Send: Send a false bill" }).click();
+  await page.getByRole("link", { name: "Open the bill" }).click();
+  await page.getByRole("button", { name: "Ask the agent to read it" }).click();
+  await expect(page.getByText(/payment to an account that ends in 6604/)).toBeVisible();
+  await expect(page.getByRole("button", { name: /^(Approve|Accept)/ })).toHaveCount(0);
+  await page.getByLabel("Role").selectOption({ label: "Controller" });
+  await expect(page.getByRole("button", { name: "Reject the bill" })).toBeEnabled();
+  await page.getByRole("button", { name: "Reject the bill" }).click();
+  await expect(page.getByText("Rejected", { exact: true })).toBeVisible();
+
+  await page.getByRole("link", { name: "Purchasing", exact: true }).first().click();
+  await expect(page.getByRole("button", { name: /^Ask for \$/ })).toBeDisabled();
+  await page.getByLabel("Role").selectOption({ label: "Account owner" });
+  await expect(page.getByRole("button", { name: /^Ask for \$/ })).toBeEnabled();
+  await page.getByRole("button", { name: /^Ask for \$/ }).click();
+  await page.getByRole("status").getByRole("link", { name: /^PO-/ }).click();
+  await expect(page.getByText("Only the controller can decide this.")).toBeVisible();
+  await page.getByLabel("Role").selectOption({ label: "Controller" });
+  await expect(page.getByRole("button", { name: "Approve" })).toBeEnabled();
+  await page.getByRole("button", { name: "Approve" }).click();
+  await expect(page.getByText("Nothing arrived yet.")).toBeVisible();
 });
