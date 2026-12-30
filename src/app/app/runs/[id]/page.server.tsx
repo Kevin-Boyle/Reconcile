@@ -19,9 +19,13 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
   return (
     <>
       <div>
-        <Link href={`/app/payments/${run.paymentId}`}>Back to the payment</Link>
+        <Link href={run.orderId ? `/app/orders/${run.orderId}` : `/app/payments/${run.paymentId}`}>
+          Back to the {run.orderId ? "order" : "payment"}
+        </Link>
         <div className="mt-1">
-          <PageHeader title="How the agent worked on this payment">
+          <PageHeader
+            title={`How the agent worked on this ${run.orderId ? "contract" : "payment"}`}
+          >
             {run.isExample
               ? "An example written by hand. No model was called."
               : "Each step of one run, as it happened"}

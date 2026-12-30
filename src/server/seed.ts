@@ -1,11 +1,14 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { findExceptions } from "@/core/contract-reading";
 import { addDays, type IsoDate } from "@/core/dates";
+import { DEFAULT_MAPPINGS } from "@/crm/mapping";
 import { alderFinch } from "@/demo/alder-finch";
 import { demoCustomers } from "@/demo/customers";
 import { applyByRules, issueServiceInvoice, lockCompany, receivePayment } from "./cash";
 import type { Client } from "./db";
 import { FIRST_INVOICE } from "./ledger";
+import { recordExceptions } from "./orders";
 import { FIRST_DAY, prepareTrouble, recordChecks, runDay, sendPayment } from "./simulator";
 
 const HISTORY_STARTS: IsoDate = "2025-03-01";
@@ -20,7 +23,7 @@ export async function resetCompany(client: Client): Promise<void> {
   await client.query(await readFile(join(process.cwd(), "db/schema.sql"), "utf8"));
   await client.query("insert into company.clock (today) values ($1)", [FIRST_DAY]);
   await client.query(
-    "insert into company.counters values ('entry', 1000), ('invoice', $1), ('bank', 7000), ('purchase order', 9000), ('payout', 300)",
+    "insert into company.counters values ('entry', 1000), ('invoice', $1), ('bank', 7000), ('purchase order', 9000), ('payout', 300), ('contract', 400)",
     [FIRST_INVOICE],
   );
   const customerId = await addCustomer(client, alderFinch.customer);
@@ -69,6 +72,20 @@ export async function resetCompany(client: Client): Promise<void> {
        values ($1, $2, $3, $4, $5)`,
       [customerId, addDays(last.due, 9), last.balance, `ACH ${last.number}`, [last.number]],
     );
+  }
+  await client.query("insert into company.connections values ('crm', 'salesforce', true)");
+  for (const [vendor, mapping] of Object.entries(DEFAULT_MAPPINGS)) {
+    await client.query("insert into company.mappings values ($1, 1, $2)", [
+      vendor,
+      JSON.stringify(mapping),
+    ]);
+  }
+  for (const { contract } of demoCustomers) {
+    await recordExceptions(client, contract.id, findExceptions(contract), {
+      role: null,
+      visitorNumber: null,
+      date: contract.start,
+    });
   }
   await recordChecks(client, FIRST_DAY);
 }

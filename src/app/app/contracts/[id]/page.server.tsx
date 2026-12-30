@@ -14,7 +14,9 @@ import { listUsageMonths } from "@/server/billing";
 import { getToday } from "@/server/cash";
 import { listContracts, listPurchaseOrders, type PurchaseOrder } from "@/server/contracts";
 import { getPool } from "@/server/db";
+import { listExceptions } from "@/server/orders";
 import { type IssuedInvoice, listInvoices } from "@/server/reports";
+import { roleName } from "@/server/roles";
 
 export const metadata: Metadata = { title: "Contract" };
 
@@ -60,11 +62,12 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
   const [record] = await listContracts(pool, id);
   if (!record) notFound();
   const { contract } = record;
-  const [today, invoices, usage, orders] = await Promise.all([
+  const [today, invoices, usage, orders, exceptions] = await Promise.all([
     getToday(pool),
     listInvoices(pool, { contractId: id }),
     listUsageMonths(pool, id),
     listPurchaseOrders(pool, id),
+    listExceptions(pool, id),
   ]);
   const order = orders.filter((o) => o.starts <= today).at(-1);
   const recent = usage.slice(-3).map((month) => month.amount);
@@ -84,6 +87,22 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
         </div>
       </div>
       <ContractTimeline contract={contract} />
+      {exceptions.length > 0 && (
+        <Panel className="px-5 py-4 sm:px-6">
+          <PanelTitle>Terms that are not standard</PanelTitle>
+          <ul className="mt-1.5 flex flex-col gap-1">
+            {exceptions.map((item) => (
+              <li key={item.id}>
+                {item.detail}
+                <span className="text-muted">
+                  {item.clause && `, clause ${item.clause}`}. Accepted by the{" "}
+                  {roleName(item.approvedRole)}.
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
       {order && <BurnDown {...order} {...describeOrder(order, invoices)} />}
       <div className="grid items-start gap-5 lg:grid-cols-2">
         <Panel className="overflow-hidden">

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { Clause } from "@/demo/brightwater-terms";
+import type { Clause } from "@/core/contract-reading";
 import { cx, Panel, PanelTitle } from "./ui";
 
 export interface Term {
@@ -11,7 +11,16 @@ export interface Term {
 }
 
 /** Shows each term beside the contract and highlights the clause it came from. */
-export function ContractTerms({ terms, clauses }: { terms: Term[]; clauses: Clause[] }) {
+export function ContractTerms({
+  terms,
+  clauses,
+  pdf,
+}: {
+  terms: Term[];
+  clauses: Clause[];
+  /** The address of the signed contract as a PDF. */
+  pdf?: string;
+}) {
   const [selected, setSelected] = useState(2);
   const current = terms[selected]?.clause;
   return (
@@ -51,7 +60,10 @@ export function ContractTerms({ terms, clauses }: { terms: Term[]; clauses: Clau
         </ul>
       </Panel>
       <Panel className="px-5 py-4 sm:px-6">
-        <PanelTitle>Signed contract</PanelTitle>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+          <PanelTitle>Signed contract</PanelTitle>
+          {pdf && <a href={pdf}>Open the PDF</a>}
+        </div>
         <div className="mt-2 flex flex-col gap-2.5 text-[15px]/6">
           {clauses.map((clause) => (
             <p key={clause.number} className="flex gap-3">

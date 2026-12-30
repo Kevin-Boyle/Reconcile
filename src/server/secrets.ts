@@ -8,6 +8,8 @@ export const SECRETS = {
   OWNER_DATABASE_URL: "The database address for setup and the nightly reset.",
   BETTER_AUTH_SECRET: "Signs the sign-in cookies. Make it with: pnpm secrets generate",
   GOOGLE_CLIENT_SECRET: "From the Google Cloud OAuth client.",
+  SALESFORCE_CLIENT_SECRET: "From an External Client App. Only for a private copy of the app.",
+  HUBSPOT_ACCESS_TOKEN: "From a HubSpot private app. Only for a private copy of the app.",
   ANTHROPIC_API_KEY: "A separate key for this demo, with its own spending limit.",
   STRIPE_SECRET_KEY: "A test key from Stripe, for card payments. The app refuses a live key.",
   STRIPE_WEBHOOK_SECRET: "Proves that a payment message came from Stripe.",

@@ -98,7 +98,7 @@ describe("settings", () => {
 
 describe("the signed-in pages", () => {
   it("each check the sign-in, because Next.js can send a page without its layout", () => {
-    const pages = globSync("src/app/app/**/page.server.tsx");
+    const pages = globSync("src/app/app/**/{page.server.tsx,route.server.ts}");
     expect(pages.length).toBeGreaterThan(5);
     const open = pages.filter(
       (page) => !readFileSync(page, "utf8").includes("await requireVisitor()"),

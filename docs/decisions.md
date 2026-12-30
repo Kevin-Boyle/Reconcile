@@ -99,3 +99,27 @@ The platform issues the invoice. Stripe takes the card on its own page and repor
 The webhook records the payment before it replies. Stripe advises a reply first and the work after. Here the work is one short transaction, and an error gives status 500, so Stripe sends the message again.
 
 Only the payment goes through Stripe. Payouts to the bank, refunds and disputes stay simulated for every payment, and refunds go by bank transfer. `CARD_PAYMENTS` selects sample payments, a Stripe sandbox, or no card payments. The app refuses a live key.
+
+## Every CRM gives the same order
+
+The reader for each CRM knows only that vendor's calls. It gives plain fields, and the mapping turns them into one form of order that the rest of the app uses. A test checks that the same sales give equal orders from both vendors. A change to a mapping makes a new version, and each order names the version that it used.
+
+A value that does not fit stops that one order. The import does not guess, because a wrong product or date becomes a wrong invoice later.
+
+## The CRM can change without losing records
+
+Each order keeps its vendor's name and id, and the record as it arrived. Those stay when the CRM is switched off or changed. The same sale can then arrive from both, so an order with the same customer and start date as another waits for a person.
+
+## The signed contract decides
+
+If the contract and the CRM disagree, the contract's term is used and the page shows both. The agent gives each term with its clause. Code checks that each clause exists, that each number is in the text and that the dates join up. Code cannot check the meaning, so a person compares the terms with the clauses.
+
+The limits for standard terms are assumptions: net 30, a discount of up to 20%, and a late charge of 1.5% a month. The controller accepts other terms. The CFO accepts more than net 60 or a larger discount.
+
+## A contract can be confirmed late
+
+If a contract began before it is confirmed, its past invoices are issued that day. What it earned in closed months is recorded in the open month, because a closed month does not change. Its earlier usage was never metered and is not billed.
+
+## A real CRM uses a stored credential
+
+The integration plan has a sign-in page for each vendor. That needs refresh tokens kept in the database. This version uses the Salesforce client credentials flow and a HubSpot token instead, so both secrets stay in the Keychain. It suits one owner with one account. A product with many companies would need the sign-in page.

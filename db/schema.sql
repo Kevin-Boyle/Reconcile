@@ -307,10 +307,63 @@ create table day_checks (
   failed text[] not null
 );
 
+-- The CRM that orders come from. Visitors can switch it off or change it.
+create table connections (
+  slot text primary key check (slot in ('crm')),
+  vendor text not null check (vendor in ('salesforce', 'hubspot')),
+  is_on boolean not null
+);
+
+-- How the fields of a CRM become ours. A change makes a new version, for later imports.
+create table mappings (
+  vendor text not null,
+  version int not null,
+  document jsonb not null,
+  approved_by int,
+  primary key (vendor, version)
+);
+
+create table orders (
+  id uuid primary key default gen_random_uuid(),
+  source_system text not null,
+  source_id text not null,
+  source_customer_id text not null,
+  mapping_version int not null,
+  -- The record as the CRM gave it, and the same record in the platform's form.
+  source jsonb not null,
+  document jsonb,
+  -- Why the import stopped.
+  problems text[] not null default '{}',
+  imported date not null,
+  status text not null check (status in ('stopped', 'new', 'read', 'confirmed', 'rejected')),
+  -- An order or contract that looks the same. A person must decide.
+  looks_like text,
+  -- The terms that the agent read from the signed contract.
+  reading jsonb,
+  contract_id text unique references contracts,
+  unique (source_system, source_id),
+  check ((status = 'stopped') = (document is null)),
+  check (status not in ('read', 'confirmed') or reading is not null),
+  check ((status = 'confirmed') = (contract_id is not null))
+);
+
+-- Each way in which a confirmed contract is not standard, and who accepted it.
+create table exceptions (
+  id bigint generated always as identity primary key,
+  contract_id text not null references contracts,
+  type text not null,
+  detail text not null,
+  clause text,
+  approved_role text not null,
+  approved_by int,
+  approved date not null
+);
+
 create table agent_runs (
   id uuid primary key default gen_random_uuid(),
-  agent text not null,
-  payment_id text not null references payments,
+    agent text not null,
+  payment_id text references payments,
+  order_id uuid references orders,
   status text not null check (status in ('running', 'proposed', 'passed to a person', 'failed')),
   -- An example is written by hand. No model is called for it.
   is_example boolean not null,
@@ -322,11 +375,13 @@ create table agent_runs (
   output_tokens int not null default 0,
   cost_micros bigint not null default 0,
   started_at timestamptz not null default now(),
-  finished_at timestamptz
+    finished_at timestamptz,
+  check ((payment_id is null) <> (order_id is null))
 );
 
 -- Only one run at a time can work on a payment.
 create unique index one_run_per_payment on agent_runs (payment_id) where status = 'running';
+create unique index one_run_per_order on agent_runs (order_id) where status = 'running';
 
 create table proposals (
   id uuid primary key default gen_random_uuid(),
@@ -413,7 +468,7 @@ do $$ begin
     grant update on company.clock, company.counters, company.agent_runs, company.proposals,
       company.planned_payments, company.usage_events, company.usage_months,
       company.invoice_drafts, company.day_checks to reconcile_web;
-    grant update on company.adjustments, company.disputes, company.differences to reconcile_web;
+    grant update on company.orders, company.connections, company.adjustments, company.disputes, company.differences to reconcile_web;
     grant update (customer_id, payout_id) on company.payments to reconcile_web;
     grant delete on company.planned_payments to reconcile_web;
   end if;
