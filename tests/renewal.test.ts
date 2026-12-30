@@ -192,6 +192,30 @@ describe("the forecast", () => {
     });
   const arr = (rows: ReturnType<typeof build>) => rows.map((row) => row.arr / 100);
 
+  it("holds an invoice that no purchase order can pay", () => {
+    const free = build([item]);
+    expect(free.every((row) => row.held === 0)).toBe(true);
+    const billed = free.map((row) => row.billings);
+    const first = billed.findIndex((amount) => amount > 0);
+    // The order can pay the first invoice and no more.
+    const order = { starts: "2026-01-01", ends: "2026-12-31", left: billed[first] ?? 0 };
+    const limited = build([{ ...item, orders: [order] }]);
+    expect(limited.map((row) => row.billings)).toEqual(
+      billed.map((amount, index) => (index === first ? amount : 0)),
+    );
+    expect(limited.map((row) => row.held)).toEqual(
+      billed.map((amount, index) => (index === first ? 0 : amount)),
+    );
+    expect(limited.at(-1)?.cash).toBe(
+      (free.at(-1)?.cash ?? 0) - billed.reduce((total, amount) => total + amount, 0) + order.left,
+    );
+    // The forecast does not change the order that it was given.
+    expect(order.left).toBe(billed[first]);
+    // An order that ended pays nothing.
+    const ended = build([{ ...item, orders: [{ ...order, ends: "2026-08-01" }] }]);
+    expect(ended.map((row) => row.held)).toEqual(billed);
+  });
+
   it("counts a contract only to its end, unless a renewal is signed or assumed", () => {
     const signed = build([item]);
     expect(arr(signed)).toEqual([...Array(5).fill(105_600), ...Array(7).fill(0)]);

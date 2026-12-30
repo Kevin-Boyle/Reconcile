@@ -198,6 +198,23 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("renewals and planning", () => {
     expect(await failed()).toEqual([]);
   }, 90_000);
 
+  it("forecasts the invoices that will wait for a purchase order", async () => {
+    const { signed } = await getForecast(getPool(), await today(), SIGNED_ONLY);
+    const firstHeld = signed.find((row) => row.held > 0);
+    expect(firstHeld?.month).toBe("2026-10-01");
+    await runTo("2026-11-15");
+    // The simulator held the same invoices that the forecast named.
+    const waiting = (await listDrafts(getPool())).filter(
+      (draft) => draft.reason === "purchase order",
+    );
+    expect(waiting.map((draft) => draft.contractId)).toEqual(["C-0308", "C-0308"]);
+    const { rows } = await getPool().query(
+      `select count(*)::int as issued from company.invoices
+       where contract_id = 'C-0308' and issued >= '2026-10-01'`,
+    );
+    expect(rows[0].issued).toBe(0);
+  }, 60_000);
+
   it("compares the budget with the ledger", async () => {
     const { lines, month } = await getBudgetReport(getPool(), await today());
     expect(month).toBe("2026-07-01");

@@ -13,6 +13,11 @@ export interface ForecastContract {
   daysToPay: number;
   /** The share that counts. An assumed renewal counts for less than 1. */
   weight: number;
+  /**
+   * The purchase orders, if the customer needs one for each invoice. An invoice that
+   * no order can pay waits for a person, so the forecast does not count it as issued.
+   */
+  orders?: readonly { starts: IsoDate; ends: IsoDate; left: Cents }[];
 }
 
 /** Money that is expected on a date. */
@@ -26,6 +31,8 @@ export interface ForecastMonth {
   /** ARR on the last day of the month. */
   arr: Cents;
   billings: Cents;
+  /** Invoices that will wait for a purchase order. They are not in the billings or in the cash. */
+  held: Cents;
   collections: Cents;
   spending: Cents;
   /** Cash at the end of the month. */
@@ -100,13 +107,27 @@ export function buildForecast(input: {
   const last = monthEnd(addMonths(first, input.months - 1));
   const contracts = withAssumedRenewals(input.contracts, last, assumptions.renewalRate);
   const billed: Receipt[] = [];
+  const held: Receipt[] = [];
   const collected: Receipt[] = input.open.map((receipt) => ({
     ...receipt,
     date: maxDate(receipt.date, today),
   }));
   for (const item of contracts) {
+    const orders = item.orders?.map((order) => ({ ...order }));
     for (const invoice of futureInvoices(item, today)) {
       const amount = Math.round(invoice.amount * item.weight);
+      if (orders) {
+        // The same rule as for a real invoice: one order must pay the whole amount.
+        const order = orders.find(
+          ({ ends, left, starts }) =>
+            starts <= invoice.date && invoice.date <= ends && left >= amount,
+        );
+        if (!order) {
+          held.push({ date: invoice.date, amount });
+          continue;
+        }
+        order.left -= amount;
+      }
       billed.push({ date: invoice.date, amount });
       collected.push({ date: addDays(invoice.date, item.daysToPay), amount });
     }
@@ -133,6 +154,7 @@ export function buildForecast(input: {
         ) +
         assumptions.newArr * index,
       billings: inMonth(billed, month) + newMonthly,
+      held: inMonth(held, month),
       collections,
       spending,
       cash,

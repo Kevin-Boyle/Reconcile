@@ -13,7 +13,7 @@ import { type Cents, sum } from "@/core/money";
 import { BUDGET_ACCOUNTS, budgetFor } from "@/demo/budget";
 import { bankTotals } from "./bank";
 import { recordedThrough } from "./billing";
-import { listContracts } from "./contracts";
+import { listContracts, listPurchaseOrders } from "./contracts";
 import type { Db } from "./db";
 
 /** The forecast covers this many months, with the current one. */
@@ -85,13 +85,26 @@ export async function getForecastInputs(db: Db, today: IsoDate): Promise<Forecas
       open.push({ date: days === undefined ? due : addDays(issued, days), amount: balance - here });
     }
   }
+  const contracts = await Promise.all(
+    records.map(
+      async ({ contract, customerId, id, needsPurchaseOrder }): Promise<ForecastContract> => {
+        const orders = needsPurchaseOrder ? await listPurchaseOrders(db, id) : undefined;
+        return {
+          contract,
+          usage: contract.usage.length > 0 ? (usageOf.get(customerId) ?? 0) : 0,
+          daysToPay: Math.max(0, daysToPay.get(customerId) ?? contract.netDays),
+          weight: 1,
+          orders: orders?.map(({ ends, starts, used, value }) => ({
+            starts,
+            ends,
+            left: value - used,
+          })),
+        };
+      },
+    ),
+  );
   return {
-    contracts: records.map(({ contract, customerId }) => ({
-      contract,
-      usage: contract.usage.length > 0 ? (usageOf.get(customerId) ?? 0) : 0,
-      daysToPay: Math.max(0, daysToPay.get(customerId) ?? contract.netDays),
-      weight: 1,
-    })),
+    contracts,
     open,
     cash: bank.cash,
     spending: Math.round(costs.rows[0].amount / 3),

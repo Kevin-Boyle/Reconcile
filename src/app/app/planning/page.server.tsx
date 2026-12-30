@@ -84,12 +84,14 @@ export default async function PlanningPage(props: {
   const sales = pick(SALES, params.new);
   const assumptions: Assumptions = { renewalRate, newArr: dollars(sales) };
   const hasAssumptions = renewalRate > 0 || sales > 0;
+
   const pool = getPool();
   const today = await getToday(pool);
   const [{ assumed, signed }, budget] = await Promise.all([
     getForecast(pool, today, assumptions),
     getBudgetReport(pool, today),
   ]);
+  const hasHeld = assumed.some((row) => row.held > 0);
   const href = (renew: number, added: number) =>
     `/app/planning${renew || added ? `?renew=${renew}&new=${added}` : ""}`;
   return (
@@ -131,6 +133,7 @@ export default async function PlanningPage(props: {
               <Th right>ARR, signed</Th>
               {hasAssumptions && <Th right>ARR, assumed</Th>}
               <Th right>Invoices</Th>
+              {hasHeld && <Th right>Held invoices</Th>}
               <Th right>Cash in</Th>
               <Th right>Cash out</Th>
               <Th right>Cash at the end</Th>
@@ -146,6 +149,7 @@ export default async function PlanningPage(props: {
                 <Td right>{whole(signed[i]?.arr ?? 0)}</Td>
                 {hasAssumptions && <Td right>{whole(row.arr)}</Td>}
                 <Td right>{whole(row.billings)}</Td>
+                {hasHeld && <Td right>{row.held > 0 ? whole(row.held) : "None"}</Td>}
                 <Td right>{whole(row.collections)}</Td>
                 <Td right>{whole(row.spending)}</Td>
                 <Td right>{whole(row.cash)}</Td>
@@ -157,6 +161,8 @@ export default async function PlanningPage(props: {
           {hasAssumptions
             ? "The invoices and the cash use the assumptions. An assumed renewal keeps the old price for 12 months. "
             : "The invoices and the cash count only signed contracts. "}
+          {hasHeld &&
+            "A held invoice waits for a purchase order from the customer, so it is not in the invoices or in the cash. "}
           Usage stays at the average of the last three months. Each customer pays as late as it did
           before. Spending stays at the average of the last three full months. The demo company has
           no payroll and no taxes, so its cash grows faster than a real company's would.

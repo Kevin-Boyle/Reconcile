@@ -178,6 +178,8 @@ In the demo the customer signs when the approver approves. A real customer would
 
 Without assumptions, a contract counts only to its end date, so the forecast falls when a contract ends and rises when its renewal is signed. The visitor can assume that a share of the ending contracts renews at the old price for 12 months, and that new sales add a fixed amount of ARR each month. The assumptions are in the address of the page and are not saved.
 
+Some customers need a purchase order for each invoice. When no order can pay an invoice, the app holds it for a person. The forecast applies the same rule, shows those invoices in a separate column, and leaves them out of the invoices and the cash. A run of the simulator for one year found this: one customer's order runs out in October, and the first forecast was about 5% too high from that month.
+
 The other rules are simple on purpose. Usage stays at the average of the last three months. Each customer pays after the same number of days as before. Money that arrived and is not matched yet is counted once. Spending stays at the average of the last three full months. The company has no payroll and no taxes, so the cash grows faster than it would for a real company.
 
 The budget is a short list of invented amounts by account and month. The actual amounts come from the ledger.
