@@ -48,6 +48,8 @@ export interface Contract {
   recurring: RecurringLine[];
   usage: UsageLine[];
   promoCredit: Cents;
+  /** The first billing date that can use the credit. Without it, every invoice can. */
+  promoCreditFrom?: IsoDate;
 }
 
 export interface Period {

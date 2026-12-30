@@ -7,26 +7,63 @@ It takes a signed order through billing, payment and the general ledger. The com
 ## What works now
 
 - **The guided tour**, which needs no sign-in: approve a payment match, read a contract, check an invoice, see the matching test results.
-- **The calculation code** in `src/core`: price segments, calendar and anniversary billing, proration, usage, ARR, daily revenue, balanced ledger entries, payment matching, late charges and purchase order forecasts.
+- **One signed-in path**: open the queue, ask the agent to match a payment, approve or reject its proposal, and see the balanced entry in the ledger. Visitors share one company, so the first approval counts.
+- **The simulator**: 25 invented customers with 18 months of history. Visitors move the clock by a day or to the end of the month, and send bad payments to see what happens. The same start and the same number of days always give the same books.
+- **Full billing for the live company**: calendar and anniversary contracts, free months, temporary seats, metered usage, one-time credits and purchase orders. Invoices with unusual usage or no purchase order wait for an account owner.
+- **Reports**: ARR, revenue by month and deferred revenue, from the contracts and the ledger.
+- **Checks on the books**, on a page that anyone can open. They run after every simulated day.
+- **The calculation code** in `src/core`: price segments, calendar and anniversary billing, proration, usage, ARR, daily revenue, balanced ledger entries, payment matching, late charges and purchase order forecasts. Late charges are not in the live company yet.
 - **120 test payments with known answers** in `src/eval`, scored against the matching rules. The agent has not been scored yet.
 
-The agent run in the tour is an example written by hand, and it says so on screen.
+The agent run in the tour is an example written by hand, and it says so on screen. The signed-in version shows the same example when the server has no Claude API key. The agent code is tested with scripted replies and has not run against the live API yet. Google sign-in has not been tested with a real Google account.
 
 ## Run it
 
-Needs Node 22 and pnpm.
+The tour needs Node 22 and pnpm.
 
 ```sh
 pnpm install
 pnpm dev
 ```
 
-| Command           | What it does                                                    |
-| ----------------- | --------------------------------------------------------------- |
-| `pnpm test`       | Runs the calculation tests, including 1,000 generated contracts |
-| `pnpm build:tour` | Builds the tour as static files in `out/`, for any web host     |
-| `pnpm e2e`        | Clicks through the built tour at desktop and phone width        |
-| `pnpm lint`       | Checks format and code rules                                    |
+The signed-in version also needs PostgreSQL 16 with two roles. One owns the tables. The other, `reconcile_web`, runs the web server and cannot change or delete an entry.
+
+```sh
+createuser --pwprompt reconcile
+createuser --pwprompt reconcile_web
+createdb --owner reconcile reconcile
+```
+
+Copy `.env.example` to `.env` for the settings. No secret goes in that file. On a Mac, put the secrets in the Keychain. Each `set` command asks for the value and does not show it.
+
+```sh
+pnpm secrets generate                 # BETTER_AUTH_SECRET
+pnpm secrets set DATABASE_URL         # postgres://reconcile_web:...@localhost:5432/reconcile
+pnpm secrets set OWNER_DATABASE_URL   # postgres://reconcile:...@localhost:5432/reconcile
+pnpm secrets set GOOGLE_CLIENT_SECRET
+pnpm secrets set ANTHROPIC_API_KEY    # optional; without it the agent shows an example
+pnpm secrets list                     # shows which are set, never their values
+```
+
+On other systems, and in containers, put each secret in its own file with the same name in `/run/secrets` or the folder in `SECRETS_DIR`. The app refuses a file in `SECRETS_DIR` that other users can read. Then run:
+
+```sh
+pnpm db:migrate
+pnpm db:reset
+```
+
+`pnpm db:reset` puts the demo company back to its starting data. It deletes everything visitors did. `pnpm db:worker` does the same every night at the hour in `RESET_HOUR_UTC`, and catches up if it missed a night.
+
+| Command           | What it does                                                                |
+| ----------------- | --------------------------------------------------------------------------- |
+| `pnpm test`       | Runs the calculation tests, including 1,000 generated contracts             |
+| `pnpm build:tour` | Builds the tour as static files in `out/`, for any web host                 |
+| `pnpm e2e`        | Clicks through the built tour at desktop and phone width                    |
+| `pnpm e2e:live`   | Tests the signed-in path. Needs `pnpm build` and both test addresses        |
+| `pnpm eval:cash`  | Scores the agent on the test payments. Calls the Claude API and costs money |
+| `pnpm lint`       | Checks format and code rules                                                |
+
+The database tests run only when `TEST_DATABASE_URL` is set. `TEST_WEB_DATABASE_URL` is the same database for the role `reconcile_web`. The tests delete the demo company in that database, so do not use the one you work in.
 
 Set `NEXT_PUBLIC_LIVE_URL` when you build the tour to show the "Try it yourself" link. The link appears only after the live version answers.
 
@@ -37,9 +74,14 @@ Set `NEXT_PUBLIC_LIVE_URL` when you build the tour to show the "Try it yourself"
 | `src/core`                  | Calculations. These are pure functions with no database, network or clock |
 | `src/demo`                  | The invented customers and contracts                                      |
 | `src/eval`                  | Test payments and scoring                                                 |
+| `src/agents`                | The matching agent: its prompt, tools and limits                          |
+| `src/server`, `db`          | Database rules, posting, approvals, sign-in and starting data             |
 | `src/components`, `src/app` | Screens                                                                   |
+| `docs/security.md`          | How the app protects keys, data and spending, and what is not covered     |
 | `docs/decisions.md`         | The main design decisions and their reasons                               |
 
 ## Limits
+
+A duplicate payment stays in the queue, because refunds are not built yet.
 
 The accounting treatment is a reading of the US standards and no accountant has checked it. Sales tax and currencies other than US dollars are left out.

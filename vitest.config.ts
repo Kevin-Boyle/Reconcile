@@ -3,5 +3,10 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
-  test: { include: ["tests/**/*.test.ts"] },
+  test: {
+    include: ["tests/**/*.test.ts"],
+    // Files run one after another, because the database tests share the
+    // database in TEST_DATABASE_URL. They delete and rebuild the demo company in it.
+    fileParallelism: false,
+  },
 });

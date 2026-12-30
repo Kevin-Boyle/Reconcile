@@ -1,5 +1,5 @@
 import type { OpenInvoice } from "./ledger";
-import { type Cents, sum } from "./money";
+import { type Cents, formatCents, sum } from "./money";
 
 export const MAX_SET_SIZE = 5;
 
@@ -75,6 +75,20 @@ export function matchPayment(payment: Payment, open: readonly OpenInvoice[]): Ma
     : { kind: "ambiguous", sets };
 }
 
+/** The shortfall that can be accepted as a bank fee. */
+export const BANK_FEE_LIMIT: Cents = 2500;
+
+/**
+ * Gives the bank fee that was taken from a payment. It is zero unless the memo
+ * names the one invoice and the payment is short by no more than the limit.
+ */
+export function bankFee(payment: Payment, invoices: readonly OpenInvoice[]): Cents {
+  const [only, ...rest] = invoices;
+  if (!only || rest.length > 0 || !payment.memo.toUpperCase().includes(only.number)) return 0;
+  const short = only.balance - payment.amount;
+  return short > 0 && short <= BANK_FEE_LIMIT ? short : 0;
+}
+
 export interface Check {
   label: string;
   passed: boolean;
@@ -83,12 +97,15 @@ export interface Check {
 /** Checks a proposed match. The same checks run before review and again at approval. */
 export function checkMatch(input: {
   amount: Cents;
+  /** The memo is needed to accept a bank fee. Without it the amounts must be equal. */
+  memo?: string;
   proposed: readonly string[];
   /** All open invoices for the customer that made the payment. */
   open: readonly OpenInvoice[];
   periodOpen: boolean;
 }): Check[] {
   const found = input.open.filter((invoice) => input.proposed.includes(invoice.number));
+  const fee = bankFee({ amount: input.amount, memo: input.memo ?? "" }, found);
   const unique = new Set(input.proposed).size === input.proposed.length;
   return [
     {
@@ -96,8 +113,11 @@ export function checkMatch(input: {
       passed: unique && input.proposed.length > 0 && found.length === input.proposed.length,
     },
     {
-      label: "The invoices add up to the payment",
-      passed: sum(found.map((invoice) => invoice.balance)) === input.amount,
+      label:
+        fee > 0
+          ? `The invoice is ${formatCents(fee)} more than the payment, which can be a bank fee`
+          : "The invoices add up to the payment",
+      passed: sum(found.map((invoice) => invoice.balance)) === input.amount + fee,
     },
     { label: "The month is open for posting", passed: input.periodOpen },
   ];

@@ -1,0 +1,125 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { AskAgent, HandMatch, LiveReview } from "@/components/app/live-review";
+import { EntryTable } from "@/components/entry-table";
+import { MatchEvidence } from "@/components/match-evidence";
+import { ButtonLink, PageHeader, Panel, PanelTitle } from "@/components/ui";
+import { formatDate } from "@/core/dates";
+import { type MatchResult, matchPayment } from "@/core/matching";
+import { formatCents } from "@/core/money";
+import { requireVisitor } from "@/server/auth";
+import { getEarlierPayments, getOpenInvoices, getPayment, getToday } from "@/server/cash";
+import { getPool } from "@/server/db";
+import { listEntries } from "@/server/ledger";
+import { getLastProposal, getLastRun } from "@/server/queue";
+
+export const metadata: Metadata = { title: "Match a payment" };
+
+function whyItStopped(result: MatchResult): string {
+  if (result.kind === "ambiguous") {
+    return "More than one set of invoices adds up to this payment, so the rules stopped.";
+  }
+  return result.kind === "none"
+    ? `The rules could not match this payment. ${result.reason}`
+    : "An invoice changed after this payment arrived, and the rules can match it now.";
+}
+
+export default async function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const { actor } = await requireVisitor();
+  const pool = getPool();
+  const payment = await getPayment(pool, id);
+  if (!payment) notFound();
+  const [today, open, history, last, run] = await Promise.all([
+    getToday(pool),
+    getOpenInvoices(pool, payment.customerId),
+    getEarlierPayments(pool, payment.customerId),
+    getLastProposal(pool, id),
+    getLastRun(pool, id),
+  ]);
+  const proposal = last?.status === "rejected" ? null : last;
+  const isMatched = payment.unapplied === 0;
+  const entries = isMatched ? await listEntries(pool, { applies: id }) : [];
+  const [entry] = entries;
+  const rules = matchPayment({ amount: payment.unapplied, memo: payment.memo }, open);
+  const canDecide = actor.role === "billing_specialist";
+
+  return (
+    <>
+      <div>
+        <Link href="/app">Back to the queue</Link>
+        <div className="mt-1">
+          <PageHeader title={`Match a payment from ${payment.customer}`}>
+            {formatCents(payment.amount)} by bank transfer, received {formatDate(payment.received)}
+          </PageHeader>
+        </div>
+      </div>
+      <div className="grid items-start gap-5 lg:grid-cols-2">
+        <MatchEvidence
+          summary={proposal?.summary ?? `The memo says ${payment.memo}.`}
+          evidence={proposal?.evidence ?? []}
+          open={open}
+          history={history}
+          today={today}
+          runHref={run && `/app/runs/${run.id}`}
+          note={proposal?.isExample ? "An example written by hand" : null}
+        />
+        {proposal?.status === "waiting" && (
+          <LiveReview
+            proposalId={proposal.id}
+            payment={{ reference: payment.id, amount: payment.unapplied, memo: payment.memo }}
+            today={today}
+            open={open}
+            choices={proposal.choices}
+            canDecide={canDecide}
+          />
+        )}
+        {isMatched && (
+          <Panel className="flex flex-col gap-4 p-5 sm:px-6">
+            <div className="flex flex-wrap items-center justify-between gap-2" role="status">
+              <PanelTitle>This payment is matched</PanelTitle>
+              {entry && (
+                <span className="text-[13px] font-medium text-accent">
+                  Posted as {entry.number}
+                </span>
+              )}
+            </div>
+            {entry && (
+              <div className="overflow-hidden rounded-lg border border-line">
+                <EntryTable entry={entry} label="Ledger entry" />
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2.5">
+              <ButtonLink href="/app" look="primary">
+                Back to the queue
+              </ButtonLink>
+              <ButtonLink href="/app/ledger">See the ledger</ButtonLink>
+            </div>
+          </Panel>
+        )}
+        {!isMatched && !proposal && (
+          <div className="flex flex-col gap-5">
+            <AskAgent
+              paymentId={id}
+              why={whyItStopped(rules)}
+              last={
+                last?.status === "rejected"
+                  ? "The last proposal was rejected."
+                  : run && `The last run ended without a proposal. ${run.outcome ?? ""}`
+              }
+            />
+            {open.length > 0 && (
+              <HandMatch
+                payment={{ reference: payment.id, amount: payment.unapplied, memo: payment.memo }}
+                today={today}
+                open={open}
+                canDecide={canDecide}
+              />
+            )}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}

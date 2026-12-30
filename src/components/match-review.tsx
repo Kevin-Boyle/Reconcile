@@ -3,7 +3,7 @@
 import { type ReactNode, useState } from "react";
 import type { IsoDate } from "@/core/dates";
 import { applyPaymentEntry, type OpenInvoice } from "@/core/ledger";
-import { checkMatch } from "@/core/matching";
+import { bankFee, checkMatch } from "@/core/matching";
 import { type Cents, formatCents, sum } from "@/core/money";
 import { EntryTable } from "./entry-table";
 import { Button, cx, Panel, PanelTitle, Tick } from "./ui";
@@ -17,12 +17,57 @@ export interface MatchChoice {
 export type Decision =
   { status: "waiting" } | { status: "posted"; entryNumber: string } | { status: "rejected" };
 
+export interface MatchedPayment {
+  reference: string;
+  amount: Cents;
+  memo?: string;
+}
+
+/** Shows the exact ledger entry for a set of invoices, and the checks on it. */
+export function MatchPreview(props: {
+  payment: MatchedPayment;
+  today: IsoDate;
+  open: OpenInvoice[];
+  invoices: string[];
+  /** The checks go away after the entry is posted. */
+  withChecks: boolean;
+}) {
+  const { invoices, open, payment } = props;
+  const chosen = open.filter((invoice) => invoices.includes(invoice.number));
+  const entry = applyPaymentEntry(
+    props.today,
+    payment.reference,
+    chosen.map((invoice) => ({ invoice: invoice.number, amount: invoice.balance })),
+    bankFee({ amount: payment.amount, memo: payment.memo ?? "" }, chosen),
+  );
+  return (
+    <>
+      <div className="overflow-hidden rounded-lg border border-line bg-panel">
+        <EntryTable entry={entry} label="Ledger entry" />
+      </div>
+      {props.withChecks && (
+        <div>
+          <h3 className="mb-1.5 text-[13.5px] font-semibold">Checked by code</h3>
+          <ul className="text-[13.5px]">
+            {runChecks(payment, invoices, open).map((check) => (
+              <Tick key={check.label} {...check} />
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
+  );
+}
+
+export const runChecks = (payment: MatchedPayment, proposed: string[], open: OpenInvoice[]) =>
+  checkMatch({ amount: payment.amount, memo: payment.memo, proposed, open, periodOpen: true });
+
 /**
  * Shows a proposed payment match with its exact ledger entry. The reader can
  * select a different set of invoices, then approve or reject it.
  */
 export function MatchReview(props: {
-  payment: { reference: string; amount: Cents };
+  payment: MatchedPayment;
   today: IsoDate;
   open: OpenInvoice[];
   choices: MatchChoice[];
@@ -38,12 +83,7 @@ export function MatchReview(props: {
   const [selected, setSelected] = useState(0);
   const invoices = choices[selected]?.invoices ?? [];
   const chosen = open.filter((invoice) => invoices.includes(invoice.number));
-  const entry = applyPaymentEntry(
-    props.today,
-    payment.reference,
-    chosen.map((invoice) => ({ invoice: invoice.number, amount: invoice.balance })),
-  );
-  const checks = checkMatch({ amount: payment.amount, proposed: invoices, open, periodOpen: true });
+  const checks = runChecks(payment, invoices, open);
   const waiting = decision.status === "waiting";
   const owed = sum(open.map((invoice) => invoice.balance)) - sum(chosen.map((i) => i.balance));
 
@@ -96,21 +136,17 @@ export function MatchReview(props: {
       )}
 
       {decision.status !== "rejected" && (
-        <div className="overflow-hidden rounded-lg border border-line bg-panel">
-          <EntryTable entry={entry} label="Ledger entry" />
-        </div>
+        <MatchPreview
+          payment={payment}
+          today={props.today}
+          open={open}
+          invoices={invoices}
+          withChecks={waiting}
+        />
       )}
 
       {waiting && (
         <>
-          <div>
-            <h3 className="mb-1.5 text-[13.5px] font-semibold">Checked by code</h3>
-            <ul className="text-[13.5px]">
-              {checks.map((check) => (
-                <Tick key={check.label} {...check} />
-              ))}
-            </ul>
-          </div>
           <div className="flex flex-wrap gap-2.5">
             <Button
               look="primary"
