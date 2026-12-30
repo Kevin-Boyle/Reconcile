@@ -16,7 +16,9 @@ It takes a signed order through billing, payment and the general ledger. The com
 - **Corrections**: late charges, credit memos, waivers, refunds, write-offs and disputes. One role prepares each correction and another approves it.
 - **Daily reconciliation** of the card processor, the bank and the ledger. A short payout or an unexpected bank fee waits for a person.
 - **Card payments**, with sample payments or a Stripe sandbox. The Stripe path has not been tested with a Stripe account.
-- **Three guided tasks** for new visitors. Each one gives the visitor the role that it needs.
+- **Orders from a CRM**: Salesforce or HubSpot, one at a time. A mapping page sets which field fills which, shows the effect first, and keeps each version. The demo uses sample data in each vendor's format. The code for a real account has not been tested with one.
+- **Contract reading**: an agent lists the terms of a signed contract with the clause for each one. Code compares them with the CRM and with the standard terms, and the right role confirms or rejects them. Then the contract bills.
+- **Four guided tasks** for new visitors. Each one gives the visitor the role that it needs.
 - **120 test payments with known answers** in `src/eval`, scored against the matching rules. The agent has not been scored yet.
 
 The agent run in the tour is an example written by hand, and it says so on screen. The signed-in version shows the same example when the server has no Claude API key. The agent code is tested with scripted replies and has not run against the live API yet. Google sign-in has not been tested with a real Google account.
@@ -48,7 +50,9 @@ pnpm secrets set GOOGLE_CLIENT_SECRET
 pnpm secrets set ANTHROPIC_API_KEY    # optional; without it the agent shows an example
 pnpm secrets set STRIPE_SECRET_KEY       # optional; only for CARD_PAYMENTS=stripe
 pnpm secrets set STRIPE_WEBHOOK_SECRET   # optional; only for CARD_PAYMENTS=stripe
-pnpm secrets list                       # shows which are set, never their values
+pnpm secrets set SALESFORCE_CLIENT_SECRET  # optional; only for CRM_DATA=account
+pnpm secrets set HUBSPOT_ACCESS_TOKEN      # optional; only for CRM_DATA=account
+pnpm secrets list                         # shows which are set, never their values
 ```
 
 On other systems, and in containers, put each secret in its own file with the same name in `/run/secrets` or the folder in `SECRETS_DIR`. The app refuses a file in `SECRETS_DIR` that other users can read. Then run:
@@ -71,6 +75,16 @@ pnpm db:reset
 
 The database tests run only when `TEST_DATABASE_URL` is set. `TEST_WEB_DATABASE_URL` is the same database for the role `reconcile_web`. The tests delete the demo company in that database, so do not use the one you work in.
 
+### Read a real CRM account
+
+Do this only in a private copy. The app reads orders and never writes to the CRM. It refuses to start an import unless `ALLOWED_EMAILS` limits who can sign in.
+
+1. Set `CRM_DATA=account` and `ALLOWED_EMAILS` in `.env`.
+2. For Salesforce, make an External Client App with the client credentials flow and a user who can only read. Set `SALESFORCE_ADDRESS` and `SALESFORCE_CLIENT_ID` in `.env`, and the client secret in the Keychain.
+3. For HubSpot, make an app token that can read deals, line items and companies, and put it in the Keychain.
+
+A real order imports but cannot become a contract, because the app accepts no uploads and has no signed contract for it.
+
 Set `NEXT_PUBLIC_LIVE_URL` when you build the tour to show the "Try it yourself" link. The link appears only after the live version answers.
 
 ## Where things are
@@ -80,7 +94,8 @@ Set `NEXT_PUBLIC_LIVE_URL` when you build the tour to show the "Try it yourself"
 | `src/core`                  | Calculations. These are pure functions with no database, network or clock |
 | `src/demo`                  | The invented customers and contracts                                      |
 | `src/eval`                  | Test payments and scoring                                                 |
-| `src/agents`                | The matching agent: its prompt, tools and limits                          |
+| `src/crm`                   | Reading Salesforce and HubSpot, field mapping and sample records          |
+| `src/agents`                | The two agents: their prompts, tools and limits                           |
 | `src/server`, `db`          | Database rules, posting, approvals, sign-in and starting data             |
 | `src/components`, `src/app` | Screens                                                                   |
 | `docs/security.md`          | How the app protects keys, data and spending, and what is not covered     |

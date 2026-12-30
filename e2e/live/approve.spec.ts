@@ -99,6 +99,10 @@ test("the signed-in pages fit a phone", async ({ browser }) => {
     "/app/contracts/C-0308",
     "/app/reports",
     "/app/bank",
+    "/app/orders",
+    "/app/connections",
+    "/app/connections/mapping",
+    "/app/contracts/exceptions",
     "/app/ledger",
     "/app/simulator",
     "/checks",
@@ -235,4 +239,70 @@ test("a card payment settles an invoice and waits at the processor", async ({ br
 test("the webhook address refuses a message when Stripe is off", async ({ request }) => {
   const reply = await request.post("/api/stripe/webhook", { data: { type: "x" } });
   expect(reply.status()).toBe(404);
+});
+
+test("an order is imported, read, confirmed and becomes a contract", async ({
+  browser,
+  request,
+}) => {
+  test.setTimeout(60_000);
+  const page = await visitor(browser, "orders");
+  await page.getByRole("link", { name: "Orders" }).click();
+  await page.getByRole("button", { name: "Import from Salesforce" }).click();
+  await expect(page.getByText("4 orders added, 1 order stopped")).toBeVisible();
+
+  // The same sale is a contract already, so a person leaves it out.
+  await page.getByRole("link", { name: "Brightwater Clinics" }).click();
+  await page.getByRole("button", { name: "Leave it out" }).click();
+  await expect(page.getByText("Left out")).toBeVisible();
+
+  await page.goto("/app");
+  await page.getByRole("button", { name: "Start: Confirm the terms" }).click();
+  await page.getByRole("button", { name: "Ask the agent to read it" }).click();
+  await expect(
+    page.getByText("the contract says Net 60, and Salesforce says Net 30"),
+  ).toBeVisible();
+  await page.getByRole("button", { name: /Payment terms/ }).click();
+  await expect(page.locator("mark:visible")).toHaveText(/sixty \(60\) days/);
+
+  const link = await page.getByRole("link", { name: "Open the PDF" }).getAttribute("href");
+  const pdf = await page.context().request.get(link ?? "");
+  expect(pdf.headers()["content-type"]).toBe("application/pdf");
+  expect((await pdf.body()).subarray(0, 5).toString()).toBe("%PDF-");
+  const signedOut = await request.get(link ?? "", { maxRedirects: 0 });
+  expect(signedOut.status()).toBe(307);
+
+  await page.getByLabel("Role").selectOption({ label: "Billing specialist" });
+  await expect(page.getByText("Only the controller can decide this.")).toBeVisible();
+  await page.getByLabel("Role").selectOption({ label: "Controller" });
+  await expect(page.getByRole("button", { name: "Confirm the terms" })).toBeEnabled();
+  await page.getByRole("button", { name: "Confirm the terms" }).click();
+  await page.getByRole("link", { name: /Open contract C-0401/ }).click();
+  await expect(page.getByText(/Seats are free until Oct 23, 2026/)).toBeVisible();
+  await page.goto("/checks");
+  await expect(page.getByText("Failed:")).toHaveCount(0);
+});
+
+test("the controller corrects a mapping and changes the CRM", async ({ browser }) => {
+  const page = await visitor(browser, "mapping");
+  await page.getByRole("link", { name: "Connections" }).click();
+  await expect(page.getByRole("button", { name: "Use HubSpot" })).toBeDisabled();
+  await page.getByLabel("Role").selectOption({ label: "Controller" });
+  await page.getByRole("button", { name: "Use HubSpot" }).click();
+  await expect(page.getByRole("button", { name: "Switch off HubSpot" })).toBeVisible();
+
+  await page.getByRole("link", { name: "HubSpot field mapping" }).click();
+  await expect(page.getByText(/2100000403 is not in the value table/)).toBeVisible();
+  await page.getByLabel("Our field for company.name").selectOption({ label: "Do not import" });
+  await expect(page.getByText("Customer is not filled.").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Approve" })).toBeDisabled();
+  await page.getByLabel("Our field for company.name").selectOption({ label: "Customer" });
+  await page.getByLabel("Our product for 2100000403").selectOption({ label: "Priority support" });
+  await expect(page.getByText("Stops", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Approve" }).click();
+  await expect(page.getByText(/^Version 2\./)).toBeVisible();
+
+  await page.getByRole("link", { name: "Orders" }).click();
+  await page.getByRole("button", { name: "Import from HubSpot" }).click();
+  await expect(page.getByText("5 orders added")).toBeVisible();
 });

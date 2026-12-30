@@ -272,6 +272,12 @@ describe("a real CRM account", () => {
     await expect(readOrders("salesforce", DEFAULT_MAPPINGS.salesforce)).rejects.toThrow(
       "The CRM refused a request with status 401.",
     );
+    expect(calls.every(({ url }) => !url.includes("test-secret"))).toBe(true);
+
+    calls.length = 0;
+    await expect(readOrders("hubspot", DEFAULT_MAPPINGS.hubspot)).rejects.toThrow(/status 401/);
+    expect(calls[0]?.url).toMatch(/^https:\/\/api\.hubapi\.com\//);
+    expect(calls[0]?.init.headers).toMatchObject({ authorization: "Bearer test-secret" });
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
