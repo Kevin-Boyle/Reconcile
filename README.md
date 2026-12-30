@@ -18,7 +18,9 @@ It takes a signed order through billing, payment and the general ledger. The com
 - **Card payments**, with sample payments or a Stripe sandbox. The Stripe path has not been tested with a Stripe account.
 - **Orders from a CRM**: Salesforce or HubSpot, one at a time. A mapping page sets which field fills which, shows the effect first, and keeps each version. The demo uses sample data in each vendor's format. The code for a real account has not been tested with one.
 - **Contract reading**: an agent lists the terms of a signed contract with the clause for each one. Code compares them with the CRM and with the standard terms, and the right role confirms or rejects them. Then the contract bills.
-- **Four guided tasks** for new visitors. Each one gives the visitor the role that it needs.
+- **Month-end close**: a list of steps, a statement of income and a balance sheet for each month, and a lock that the database enforces. An agent explains the large movements from figures that code calculated.
+- **A copy of the ledger** for QuickBooks or NetSuite after a month is locked. A repeated send makes no duplicate. The demo sends it to a sample package inside the app. The code for a real account has not been tested with one.
+- **Five guided tasks** for new visitors. Each one gives the visitor the role that it needs.
 - **120 test payments with known answers** in `src/eval`, scored against the matching rules. The agent has not been scored yet.
 
 The agent run in the tour is an example written by hand, and it says so on screen. The signed-in version shows the same example when the server has no Claude API key. The agent code is tested with scripted replies and has not run against the live API yet. Google sign-in has not been tested with a real Google account.
@@ -52,7 +54,10 @@ pnpm secrets set STRIPE_SECRET_KEY       # optional; only for CARD_PAYMENTS=stri
 pnpm secrets set STRIPE_WEBHOOK_SECRET   # optional; only for CARD_PAYMENTS=stripe
 pnpm secrets set SALESFORCE_CLIENT_SECRET  # optional; only for CRM_DATA=account
 pnpm secrets set HUBSPOT_ACCESS_TOKEN      # optional; only for CRM_DATA=account
-pnpm secrets list                         # shows which are set, never their values
+pnpm secrets set QUICKBOOKS_CLIENT_SECRET  # optional; only for BOOKS_DATA=account
+pnpm secrets set QUICKBOOKS_REFRESH_TOKEN  # optional; only for BOOKS_DATA=account
+pnpm secrets set NETSUITE_PRIVATE_KEY      # optional; only for BOOKS_DATA=account
+pnpm secrets list                           # shows which are set, never their values
 ```
 
 On other systems, and in containers, put each secret in its own file with the same name in `/run/secrets` or the folder in `SECRETS_DIR`. The app refuses a file in `SECRETS_DIR` that other users can read. Then run:
@@ -85,6 +90,15 @@ Do this only in a private copy. The app reads orders and never writes to the CRM
 
 A real order imports but cannot become a contract, because the app accepts no uploads and has no signed contract for it.
 
+### Send the copy to a real accounting package
+
+Do this only in a private copy, with `ALLOWED_EMAILS` and `BOOKS_DATA=account`. The entries are invented, so the app accepts only a QuickBooks sandbox company or a NetSuite sandbox or development account.
+
+- For QuickBooks, set `QUICKBOOKS_COMPANY` and `QUICKBOOKS_CLIENT_ID` in `.env`. Put the client secret and a refresh token for the accounting scope in the Keychain. Intuit replaces the refresh token from time to time, and on a Mac the app saves the new one.
+- For NetSuite, set `NETSUITE_ACCOUNT`, `NETSUITE_CLIENT_ID` and `NETSUITE_CERTIFICATE_ID` in `.env`. Put the private key in the Keychain as one line of base64, in the PKCS 8 DER form.
+
+Then choose their account for each of ours on the account mapping page. The demo company gets new entries after each reset, so a second month sent after a reset adds to the first.
+
 Set `NEXT_PUBLIC_LIVE_URL` when you build the tour to show the "Try it yourself" link. The link appears only after the live version answers.
 
 ## Where things are
@@ -95,7 +109,8 @@ Set `NEXT_PUBLIC_LIVE_URL` when you build the tour to show the "Try it yourself"
 | `src/demo`                  | The invented customers and contracts                                      |
 | `src/eval`                  | Test payments and scoring                                                 |
 | `src/crm`                   | Reading Salesforce and HubSpot, field mapping and sample records          |
-| `src/agents`                | The two agents: their prompts, tools and limits                           |
+| `src/accounting`            | Copies for QuickBooks and NetSuite, and a sample of each                  |
+| `src/agents`                | The three agents: their prompts, tools and limits                         |
 | `src/server`, `db`          | Database rules, posting, approvals, sign-in and starting data             |
 | `src/components`, `src/app` | Screens                                                                   |
 | `docs/security.md`          | How the app protects keys, data and spending, and what is not covered     |

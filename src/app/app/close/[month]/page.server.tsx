@@ -9,11 +9,12 @@ import { requireVisitor } from "@/server/auth";
 import { getToday } from "@/server/cash";
 import { getFigures, lastEndedMonth, listPeriods, monthName } from "@/server/close";
 import { getPool } from "@/server/db";
+import { LockedMonth } from "../locked-month";
 
 export const metadata: Metadata = { title: "Statements" };
 
 export default async function StatementsPage({ params }: { params: Promise<{ month: string }> }) {
-  await requireVisitor();
+  const { actor } = await requireVisitor();
   const { month } = await params;
   const pool = getPool();
   const [periods, today] = await Promise.all([listPeriods(pool), getToday(pool)]);
@@ -47,6 +48,7 @@ export default async function StatementsPage({ params }: { params: Promise<{ mon
       </div>
       <IncomeStatement periods={columns} />
       <BalanceSheet periods={columns} />
+      {period.status === "locked" && <LockedMonth month={period.month} actor={actor} />}
       <p className="max-w-3xl text-muted">
         This treatment is a reading of the US standards, and no accountant has checked it.
       </p>

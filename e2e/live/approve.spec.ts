@@ -103,6 +103,9 @@ test("the signed-in pages fit a phone", async ({ browser }) => {
     "/app/connections",
     "/app/connections/mapping",
     "/app/contracts/exceptions",
+    "/app/close",
+    "/app/close/2026-07-01",
+    "/app/connections/accounts",
     "/app/ledger",
     "/app/simulator",
     "/checks",
@@ -305,4 +308,42 @@ test("the controller corrects a mapping and changes the CRM", async ({ browser }
   await page.getByRole("link", { name: "Orders" }).click();
   await page.getByRole("button", { name: "Import from HubSpot" }).click();
   await expect(page.getByText("5 orders added")).toBeVisible();
+});
+
+test("July closes from start to sign-off, and its copy has no duplicates", async ({ browser }) => {
+  test.setTimeout(60_000);
+  const page = await visitor(browser, "close");
+  await page.getByRole("button", { name: "Start: Close the books" }).click();
+  await page.getByRole("button", { name: "Stop new entries" }).click();
+  await page.getByRole("link", { name: "Open the bank page" }).click();
+  await page.getByRole("button", { name: "Record it as a fee" }).click();
+  await expect(page.getByText("Every bank line and payout is explained")).toBeVisible();
+
+  await page.getByRole("link", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: "Ask the agent to explain them" }).click();
+  await page.getByRole("button", { name: "Accept the explanations" }).click();
+  await expect(page.getByText("Only the CFO can sign off a month.")).toBeVisible();
+  await page.getByLabel("Role").selectOption({ label: "CFO" });
+  await expect(page.getByRole("button", { name: "Sign off and lock" })).toBeEnabled();
+  await page.getByRole("button", { name: "Sign off and lock" }).click();
+
+  // If an earlier test moved the clock past August, the page moves on and names July.
+  await expect(page.getByText(/(This month|Jul 2026) is locked/)).toBeVisible();
+  await page.goto("/app/close/2026-07-01");
+  await expect(page.getByRole("heading", { name: "Statements for Jul 2026" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Try to post a late entry" }).click();
+  await expect(page.getByText(/The database refused it/)).toBeVisible();
+  await page.getByRole("button", { name: "Send the month to QuickBooks" }).click();
+  await expect(page.getByText(/^\d+ new, 0 there already, 0 refused/)).toBeVisible();
+  await page.getByRole("button", { name: "Send it again to QuickBooks" }).click();
+  await expect(page.getByText(/^0 new, \d+ there already, 0 refused/)).toBeVisible();
+
+  const sheet = page.getByRole("table", { name: "Balance sheet" });
+  const amount = (row: string) => sheet.getByRole("row", { name: row }).getByRole("cell").first();
+  await expect(amount("Liabilities and earnings")).toHaveText(
+    (await amount("Total assets").textContent()) ?? "",
+  );
+  await page.goto("/checks");
+  await expect(page.getByText("Failed:")).toHaveCount(0);
 });

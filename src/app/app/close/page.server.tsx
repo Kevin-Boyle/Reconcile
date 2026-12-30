@@ -1,16 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { BOOKS } from "@/accounting/books";
 import { acceptMovements, beginClose, explainMovements, signOff } from "@/app/app/actions";
 import { ActionButtons } from "@/components/app/action-buttons";
-import { LateEntry, SendCopy } from "@/components/app/close-buttons";
 import { PageHeader, Panel, PanelTitle, RowHead, Table, Tag, Td, Th } from "@/components/ui";
-import { addMonths, formatDate, type IsoDate, monthEnd } from "@/core/dates";
+import { addMonths, formatDate, monthEnd } from "@/core/dates";
 import { ACCOUNTS } from "@/core/ledger";
 import { formatCents } from "@/core/money";
 import { requireVisitor } from "@/server/auth";
-import { type CopyState, getCopyState, usesRealBooks } from "@/server/books";
 import { type Actor, getToday } from "@/server/cash";
 import {
   type CloseState,
@@ -22,6 +19,7 @@ import {
   monthToClose,
 } from "@/server/close";
 import { getPool } from "@/server/db";
+import { LockedMonth } from "./locked-month";
 
 export const metadata: Metadata = { title: "Close" };
 
@@ -70,9 +68,11 @@ function listSteps(close: CloseState): Step[] {
     },
     {
       name: "Stop new entries",
-      detail: isStarted
-        ? "Only an entry for a bank difference can still be posted"
-        : `${monthName(month)} still accepts entries`,
+      detail: {
+        open: `${monthName(month)} still accepts entries`,
+        closing: "Only an entry for a bank difference can still be posted",
+        locked: "No entry can be posted",
+      }[status],
       owner: "Controller",
       isDone: isStarted,
       isNext: !isStarted,
@@ -173,53 +173,6 @@ function Movements({ close, actor }: { close: CloseState; actor: Actor }) {
   );
 }
 
-function Copy({ copy, month, actor }: { copy: CopyState; month: IsoDate; actor: Actor }) {
-  const vendor = BOOKS[copy.vendor];
-  return (
-    <Panel className="flex flex-col items-start gap-3 p-5 sm:px-6">
-      <PanelTitle
-        note={
-          usesRealBooks()
-            ? "This goes to a test account."
-            : `This demo has a sample ${vendor} with its own records. No outside account is connected.`
-        }
-      >
-        Copy for the accounting package
-      </PanelTitle>
-      {copy.isOn ? (
-        <>
-          <p>
-            {copy.copied} of {copy.entries} entries are in {vendor}.
-            {copy.atVendor !== null &&
-              copy.copied > 0 &&
-              ` It holds ${copy.atVendor} for this month.`}
-          </p>
-          {copy.refused.length > 0 && (
-            <ul>
-              {copy.refused.slice(0, 10).map((item) => (
-                <li key={item.entryId}>
-                  {item.number} was refused: {item.problem}
-                </li>
-              ))}
-            </ul>
-          )}
-          <SendCopy
-            month={month}
-            vendor={vendor}
-            isRepeat={copy.copied > 0}
-            canSend={actor.role === "controller" || actor.role === "cfo"}
-          />
-        </>
-      ) : (
-        <p>
-          The accounting package is off. Switch it on in{" "}
-          <Link href="/app/connections">Connections</Link>.
-        </p>
-      )}
-    </Panel>
-  );
-}
-
 export default async function ClosePage() {
   const { actor } = await requireVisitor();
   const pool = getPool();
@@ -232,6 +185,8 @@ export default async function ClosePage() {
   const close = await getClose(pool, month);
   const isLocked = close?.status === "locked";
   const steps = close ? listSteps(close) : [];
+  // When the next month has ended too, the page moves on to it as soon as a month is locked.
+  const lastSigned = isLocked ? undefined : periods.find((period) => period.status === "locked");
   const done = steps.filter((step) => step.isDone).length;
   return (
     <>
@@ -239,6 +194,13 @@ export default async function ClosePage() {
         {isLocked
           ? `This month is locked. The next one can close after ${formatDate(monthEnd(addMonths(month, 1)), { year: true })}.`
           : `${done} of ${steps.length} steps are done.`}
+        {lastSigned && (
+          <>
+            {" "}
+            {monthName(lastSigned.month)} is locked.{" "}
+            <Link href={`/app/close/${lastSigned.month}`}>Open it to send its copy</Link>.
+          </>
+        )}
       </PageHeader>
       <Panel className="overflow-hidden">
         <Table label="Steps">
@@ -302,17 +264,7 @@ export default async function ClosePage() {
         </Panel>
       )}
 
-      {isLocked && (
-        <>
-          <Panel className="flex flex-col items-start gap-3 p-5 sm:px-6">
-            <PanelTitle note="This tries to add $1.00 to the locked month. It saves nothing.">
-              Test the lock
-            </PanelTitle>
-            <LateEntry month={month} />
-          </Panel>
-          <Copy copy={await getCopyState(pool, month)} month={month} actor={actor} />
-        </>
-      )}
+      {isLocked && <LockedMonth month={month} actor={actor} />}
 
       <Panel className="px-5 py-4 sm:px-6">
         <PanelTitle>Statements</PanelTitle>
