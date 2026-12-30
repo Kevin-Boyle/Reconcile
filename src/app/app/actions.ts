@@ -64,6 +64,7 @@ import {
   requestBillReading,
   requestOrder,
 } from "@/server/purchasing";
+import { decideRenewal, requestRenewalDraft, sendRenewal } from "@/server/renewals";
 import { isRole, type Role } from "@/server/roles";
 import { advanceClock, isTrouble, makeTrouble } from "@/server/simulator";
 import { isTask } from "@/server/task-list";
@@ -415,6 +416,35 @@ export async function startRun(input: unknown): Promise<DecisionResult> {
 export async function answerRun(input: unknown): Promise<DecisionResult> {
   const schema = z.object({ number: z.string().max(20), approve: z.boolean() });
   return change(schema, input, decideRun);
+}
+
+const contractId = z.object({ contractId: z.string().regex(/^C-\d{3,6}$/) });
+
+export async function draftRenewal(input: unknown): Promise<DecisionResult> {
+  const visitor = await getVisitor();
+  if (!visitor) return SIGNED_OUT;
+  const parsed = contractId.safeParse(input);
+  if (!parsed.success) return { ok: false, reason: "The request was not valid." };
+  if (visitor.actor.role === "auditor") return { ok: false, reason: READ_ONLY };
+  const result = await requestRenewalDraft(parsed.data.contractId, {
+    id: visitor.userId,
+    actor: visitor.actor,
+  });
+  revalidatePath("/app", "layout");
+  return result;
+}
+
+export async function sendRenewalTerms(input: unknown): Promise<DecisionResult> {
+  const terms = z.object({
+    months: z.int().min(1).max(60),
+    priceChange: z.int().min(-100).max(100),
+    seats: z.int().min(0).max(100_000),
+  });
+  return change(contractId.extend({ terms }), input, sendRenewal);
+}
+
+export async function answerRenewal(input: unknown): Promise<DecisionResult> {
+  return change(contractId.extend({ approve: z.boolean() }), input, decideRenewal);
 }
 
 /** Gives the visitor the role of a task and opens its page. */

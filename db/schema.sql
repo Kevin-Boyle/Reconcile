@@ -30,6 +30,28 @@ create table contracts (
   needs_purchase_order boolean not null default false
 );
 
+-- A contract has at most one next term.
+create unique index one_next_term on contracts ((document ->> 'renews'));
+
+-- The proposal for the next term of a contract. A signed one names the new contract.
+create table renewals (
+  id bigint generated always as identity primary key,
+  contract_id text not null references contracts,
+  status text not null check (status in ('drafted', 'waiting', 'signed', 'rejected')),
+  drafted date not null,
+  -- What code read from the records when the proposal was drafted.
+  facts jsonb not null,
+  -- The proposal as it was drafted, and the terms that a person sent for approval.
+  proposal jsonb not null,
+  terms jsonb not null,
+  prepared_by int,
+  decided_by int,
+  decided date,
+  new_contract_id text unique references contracts,
+  check ((status = 'signed') = (new_contract_id is not null))
+);
+create unique index one_open_renewal on renewals (contract_id) where status <> 'rejected';
+
 -- How each invented customer behaves. The simulator reads this. The app does not.
 create table simulated_customers (
   customer_id bigint primary key references customers,
@@ -483,7 +505,9 @@ create table agent_runs (
   payment_id text references payments,
     order_id uuid references orders,
     month date references periods,
-  bill_id bigint references bills,
+    bill_id bigint references bills,
+  -- A renewal proposal belongs to the contract that ends.
+  contract_id text references contracts,
   status text not null check (status in ('running', 'proposed', 'passed to a person', 'failed')),
   -- An example is written by hand. No model is called for it.
   is_example boolean not null,
@@ -496,7 +520,7 @@ create table agent_runs (
   cost_micros bigint not null default 0,
   started_at timestamptz not null default now(),
     finished_at timestamptz,
-  check (num_nonnulls(payment_id, order_id, month, bill_id) = 1)
+  check (num_nonnulls(payment_id, order_id, month, bill_id, contract_id) = 1)
 );
 
 -- Only one run at a time can work on a payment.
@@ -504,6 +528,7 @@ create unique index one_run_per_payment on agent_runs (payment_id) where status 
 create unique index one_run_per_order on agent_runs (order_id) where status = 'running';
 create unique index one_run_per_month on agent_runs (month) where status = 'running';
 create unique index one_run_per_bill on agent_runs (bill_id) where status = 'running';
+create unique index one_run_per_contract on agent_runs (contract_id) where status = 'running';
 
 create table proposals (
   id uuid primary key default gen_random_uuid(),
@@ -613,7 +638,9 @@ do $$ begin
     grant update (status, decided, decided_by) on company.payment_runs to reconcile_web;
     grant update (reading, status, number, order_number, accepted, amount, decided_by, run_number)
       on company.bills to reconcile_web;
-    grant update (done) on company.supplier_events to reconcile_web;
+        grant update (done) on company.supplier_events to reconcile_web;
+    grant update (status, drafted, facts, proposal, terms, prepared_by, decided_by, decided,
+      new_contract_id) on company.renewals to reconcile_web;
     grant update (status) on company.periods to reconcile_web;
     grant update (customer_id, payout_id) on company.payments to reconcile_web;
     grant delete on company.planned_payments to reconcile_web;

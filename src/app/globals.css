@@ -25,6 +25,10 @@
   --color-agent-ink: #43348f;
   --color-agent-soft: #f4f2fc;
 
+  /* Two series in a chart. A validator checked that people can tell them apart on white. */
+  --color-series-1: #257de0;
+  --color-series-2: #f47230;
+
   --color-warn: #7a4300;
   --color-warn-soft: #fcefd9;
   --color-mark: #fbe7b8;

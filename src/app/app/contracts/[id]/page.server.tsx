@@ -6,7 +6,7 @@ import { ContractTimeline } from "@/components/contract-timeline";
 import { PageHeader, Panel, PanelTitle, RecordId, RowHead, Table, Td, Th } from "@/components/ui";
 import { billingPeriods, recurringCharges, totalContractValue } from "@/core/billing";
 import { contractMonths } from "@/core/contract";
-import { addMonths, formatDate, type IsoDate, minDate } from "@/core/dates";
+import { addDays, addMonths, formatDate, type IsoDate, minDate } from "@/core/dates";
 import { formatCents, formatCount, sum } from "@/core/money";
 import { forecastPurchaseOrder } from "@/core/purchase-orders";
 import { requireVisitor } from "@/server/auth";
@@ -15,6 +15,7 @@ import { getToday } from "@/server/cash";
 import { listContracts, listPurchaseOrders, type PurchaseOrder } from "@/server/contracts";
 import { getPool } from "@/server/db";
 import { listExceptions } from "@/server/orders";
+import { PIPELINE_DAYS } from "@/server/renewals";
 import { type IssuedInvoice, listInvoices } from "@/server/reports";
 import { roleName } from "@/server/roles";
 
@@ -59,8 +60,10 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
   await requireVisitor();
   const { id } = await params;
   const pool = getPool();
-  const [record] = await listContracts(pool, id);
+  const all = await listContracts(pool);
+  const record = all.find((item) => item.id === id);
   if (!record) notFound();
+  const nextTerm = all.find((item) => item.contract.renews === id)?.id;
   const { contract } = record;
   const [today, invoices, usage, orders, exceptions] = await Promise.all([
     getToday(pool),
@@ -86,6 +89,30 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
           </PageHeader>
         </div>
       </div>
+      {(contract.renews || nextTerm || contract.end <= addDays(today, PIPELINE_DAYS)) && (
+        <p>
+          {contract.renews && (
+            <>
+              This contract continues{" "}
+              <Link href={`/app/contracts/${contract.renews}`}>{contract.renews}</Link>.{" "}
+            </>
+          )}
+          {nextTerm ? (
+            <>
+              The customer signed the next term,{" "}
+              <Link href={`/app/contracts/${nextTerm}`}>{nextTerm}</Link>.
+            </>
+          ) : (
+            contract.end <= addDays(today, PIPELINE_DAYS) && (
+              <>
+                It {contract.end < today ? "ended" : "ends"} on{" "}
+                {formatDate(contract.end, { year: true })}.{" "}
+                <Link href={`/app/renewals/${id}`}>Open the renewal</Link>
+              </>
+            )
+          )}
+        </p>
+      )}
       <ContractTimeline contract={contract} />
       {exceptions.length > 0 && (
         <Panel className="px-5 py-4 sm:px-6">

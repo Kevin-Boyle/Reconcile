@@ -114,7 +114,7 @@ export async function finishRun(
 
 /** If the server stopped during a run, that run must not block the record. */
 export async function endInterruptedRuns(
-  column: "payment_id" | "order_id" | "month" | "bill_id",
+  column: "payment_id" | "order_id" | "month" | "bill_id" | "contract_id",
   id: string | number,
 ): Promise<void> {
   await getPool().query(
@@ -309,6 +309,7 @@ export interface SavedRun {
   orderId: string | null;
   month: IsoDate | null;
   billId: number | null;
+  contractId: string | null;
   status: string;
   isExample: boolean;
   model: string | null;
@@ -333,6 +334,7 @@ export async function getRun(id: string): Promise<SavedRun | null> {
     orderId: row.order_id,
     month: row.month,
     billId: row.bill_id,
+    contractId: row.contract_id,
     status: row.status,
     isExample: row.is_example,
     model: row.model,

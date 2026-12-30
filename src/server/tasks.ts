@@ -1,4 +1,5 @@
 import { alderFinch } from "@/demo/alder-finch";
+import { brightwater } from "@/demo/brightwater";
 import { harrowVale } from "@/demo/crm-orders";
 import { OFFICE_SUPPLIER } from "@/demo/suppliers";
 import { decideDispute, listDisputes, openDispute } from "./adjustments";
@@ -15,6 +16,7 @@ const ROLE: Record<TaskKind, Role> = {
   order: "account_owner",
   contract: "controller",
   bill: "controller",
+  renewal: "account_owner",
   close: "controller",
 };
 
@@ -27,6 +29,7 @@ export async function startTask(
   const role = ROLE[kind];
   if (kind === "transfer") return { role, href: `/app/payments/${alderFinch.bankLine}` };
   if (kind === "close") return { role, href: "/app/close" };
+  if (kind === "renewal") return { role, href: `/app/renewals/${brightwater.id}` };
   if (kind === "bill") {
     const { rows } = await client.query(
       `select b.id from company.bills b join company.vendors v on v.id = b.vendor_id
@@ -61,6 +64,15 @@ export async function isBillDone(db: Db): Promise<boolean> {
     [OFFICE_SUPPLIER],
   );
   return rows[0] !== undefined && !["new", "held"].includes(rows[0].status);
+}
+
+/** Tells if another visitor renewed the shared contract already. */
+export async function isRenewalDone(db: Db): Promise<boolean> {
+  const { rows } = await db.query(
+    "select 1 from company.contracts where document ->> 'renews' = $1",
+    [brightwater.id],
+  );
+  return rows.length > 0;
 }
 
 /** Finds the sample order with unusual terms. It imports the sample orders if nobody did. */
