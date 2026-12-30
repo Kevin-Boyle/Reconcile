@@ -63,6 +63,23 @@ create table periods (
   status text not null check (status in ('open', 'closing', 'locked'))
 );
 
+-- What people did to close each month. The figures come from the ledger.
+create table closes (
+  month date primary key references periods,
+  started_by int not null,
+  started date not null,
+  -- The large movements, with the text that explains each one.
+  movements jsonb,
+  explanations jsonb,
+  run_id uuid,
+  accepted_by int,
+  signed_by int,
+  signed date,
+  check ((movements is null) = (explanations is null)),
+  check (accepted_by is null or explanations is not null),
+  check (signed_by is null or accepted_by is not null)
+);
+
 -- Counters give numbers with no gaps. A sequence skips a number after a rollback.
 create table counters (
   name text primary key,
@@ -309,9 +326,32 @@ create table day_checks (
 
 -- The CRM that orders come from. Visitors can switch it off or change it.
 create table connections (
-  slot text primary key check (slot in ('crm')),
-  vendor text not null check (vendor in ('salesforce', 'hubspot')),
-  is_on boolean not null
+  slot text primary key check (slot in ('crm', 'books')),
+  vendor text not null,
+  is_on boolean not null,
+  check (vendor in ('salesforce', 'hubspot') and slot = 'crm'
+    or vendor in ('quickbooks', 'netsuite') and slot = 'books')
+);
+
+-- Each entry that was sent to an accounting package, with its id there or the refusal.
+create table ledger_copies (
+  vendor text not null,
+  entry_id bigint not null references entries,
+  their_id text,
+  problem text,
+  sent date not null,
+  primary key (vendor, entry_id),
+  check ((their_id is null) <> (problem is null))
+);
+
+-- Stands in for the outside accounting package when no real one is connected.
+create table sample_books (
+  id bigint generated always as identity primary key,
+  vendor text not null,
+  kind text not null check (kind in ('customer', 'entry')),
+  key text not null,
+  document jsonb not null,
+  unique (vendor, kind, key)
 );
 
 -- How the fields of a CRM become ours. A change makes a new version, for later imports.
@@ -363,7 +403,8 @@ create table agent_runs (
   id uuid primary key default gen_random_uuid(),
     agent text not null,
   payment_id text references payments,
-  order_id uuid references orders,
+    order_id uuid references orders,
+  month date references periods,
   status text not null check (status in ('running', 'proposed', 'passed to a person', 'failed')),
   -- An example is written by hand. No model is called for it.
   is_example boolean not null,
@@ -376,12 +417,13 @@ create table agent_runs (
   cost_micros bigint not null default 0,
   started_at timestamptz not null default now(),
     finished_at timestamptz,
-  check ((payment_id is null) <> (order_id is null))
+  check (num_nonnulls(payment_id, order_id, month) = 1)
 );
 
 -- Only one run at a time can work on a payment.
 create unique index one_run_per_payment on agent_runs (payment_id) where status = 'running';
 create unique index one_run_per_order on agent_runs (order_id) where status = 'running';
+create unique index one_run_per_month on agent_runs (month) where status = 'running';
 
 create table proposals (
   id uuid primary key default gen_random_uuid(),
@@ -446,9 +488,11 @@ create constraint trigger entry_lines_balance after insert on entry_lines
 
 create function check_period() returns trigger language plpgsql as $$
 begin
+    -- While a month closes, it accepts only the entry that explains a bank difference.
   if not exists (
     select 1 from company.periods
-    where month = date_trunc('month', new.date)::date and status = 'open'
+    where month = date_trunc('month', new.date)::date
+      and (status = 'open' or status = 'closing' and new.source_type = 'difference')
   ) then
     raise exception 'The month of % is not open for posting.', new.date;
   end if;
@@ -457,6 +501,22 @@ end $$;
 
 create trigger entries_period before insert on entries
   for each row execute function check_period();
+
+-- A month moves only forward, and the oldest month locks first.
+create function check_lock() returns trigger language plpgsql as $$
+begin
+  if (old.status, new.status) not in (('open', 'closing'), ('closing', 'locked'))
+    or new.month <> old.month then
+    raise exception 'The month of % cannot go from % to %.', old.month, old.status, new.status;
+  end if;
+  if exists (select 1 from company.periods where month < new.month and status <> 'locked') then
+    raise exception 'An earlier month is not locked.';
+  end if;
+  return new;
+end $$;
+
+create trigger periods_lock before update on periods
+  for each row execute function check_lock();
 
 -- The web app connects with a role of its own. It cannot drop a table or switch off
 -- a trigger, so a fault in the app cannot get around the rules in this file.
@@ -468,7 +528,8 @@ do $$ begin
     grant update on company.clock, company.counters, company.agent_runs, company.proposals,
       company.planned_payments, company.usage_events, company.usage_months,
       company.invoice_drafts, company.day_checks to reconcile_web;
-    grant update on company.orders, company.connections, company.adjustments, company.disputes, company.differences to reconcile_web;
+    grant update on company.orders, company.connections, company.closes, company.ledger_copies, company.adjustments, company.disputes, company.differences to reconcile_web;
+        grant update (status) on company.periods to reconcile_web;
     grant update (customer_id, payout_id) on company.payments to reconcile_web;
     grant delete on company.planned_payments to reconcile_web;
   end if;

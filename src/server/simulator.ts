@@ -14,7 +14,7 @@ import { createRandom } from "@/core/random";
 import { alderFinch } from "@/demo/alder-finch";
 import type { Habit, Meter } from "@/demo/customers";
 import { openDispute } from "./adjustments";
-import { compareBank, sendPayouts } from "./bank";
+import { chargeBankFee, compareBank, sendPayouts } from "./bank";
 import { estimateLosses, recognizeMonth, runBilling } from "./billing";
 import {
   type Actor,
@@ -542,11 +542,7 @@ async function upsetBank(
 ): Promise<TroubleResult> {
   const today = await getToday(client);
   if (kind === "fee") {
-    await client.query(
-      `insert into company.bank_lines (date, amount, description, is_bank_charge)
-       values ($1, -3500, 'ACCOUNT SERVICE FEE', true)`,
-      [today],
-    );
+    await chargeBankFee(client, today, { amount: 3500, description: "ACCOUNT SERVICE FEE" });
   } else {
     // If no card payment is on its way, the next one that is planned comes now.
     const { rows } = await client.query(

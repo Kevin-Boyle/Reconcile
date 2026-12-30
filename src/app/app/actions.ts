@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
+import { isBooksVendor } from "@/accounting/books";
 import { isVendor, VENDORS } from "@/crm/order";
 import {
   type AdjustmentKind,
@@ -17,6 +18,14 @@ import { requestMatch } from "@/server/agent-runs";
 import { getAuth, getVisitor, requireVisitor } from "@/server/auth";
 import { settleDifference } from "@/server/bank";
 import { addPurchaseOrder, approveInvoice, excludeUsage } from "@/server/billing";
+import {
+  accountMappingInput,
+  type CopyResult,
+  changeBooks,
+  copyMonth,
+  listTheirAccounts,
+  saveAccountMapping,
+} from "@/server/books";
 import { openCheckout, payWithSample } from "@/server/card";
 import {
   type Actor,
@@ -26,6 +35,14 @@ import {
   rejectMatch,
 } from "@/server/cash";
 import {
+  acceptExplanations,
+  lockMonth,
+  requestExplanations,
+  startClose,
+  tryLateEntry,
+} from "@/server/close";
+import {
+  CONTROLLER_ONLY,
   changeConnection,
   getConnection,
   getMapping,
@@ -268,6 +285,80 @@ export async function confirmOrder(input: unknown): Promise<DecisionResult> {
 
 export async function settleTwin(input: unknown): Promise<DecisionResult> {
   return change(z.object({ id: z.uuid(), isSame: z.boolean() }), input, decideTwin);
+}
+
+const monthInput = z.object({ month: z.iso.date().regex(/-01$/) });
+
+export async function beginClose(input: unknown): Promise<DecisionResult> {
+  return change(monthInput, input, startClose);
+}
+
+export async function acceptMovements(input: unknown): Promise<DecisionResult> {
+  return change(monthInput, input, acceptExplanations);
+}
+
+export async function signOff(input: unknown): Promise<DecisionResult> {
+  return change(monthInput, input, lockMonth);
+}
+
+export async function explainMovements(input: unknown): Promise<DecisionResult> {
+  const visitor = await getVisitor();
+  if (!visitor) return SIGNED_OUT;
+  const parsed = monthInput.safeParse(input);
+  if (!parsed.success) return { ok: false, reason: "The request was not valid." };
+  if (visitor.actor.role === "auditor") return { ok: false, reason: READ_ONLY };
+  const result = await requestExplanations(parsed.data.month, {
+    id: visitor.userId,
+    actor: visitor.actor,
+  });
+  revalidatePath("/app", "layout");
+  return result;
+}
+
+/** Shows that a locked month refuses an entry. It saves nothing. */
+export async function postLate(
+  input: unknown,
+): Promise<{ ok: true; message: string } | { ok: false; reason: string }> {
+  const visitor = await getVisitor();
+  if (!visitor) return { ok: false, reason: SIGNED_OUT_REASON };
+  const parsed = monthInput.safeParse(input);
+  if (!parsed.success) return { ok: false, reason: "The request was not valid." };
+  const { message, wasRefused } = await tryLateEntry(parsed.data.month);
+  return wasRefused ? { ok: true, message } : { ok: false, reason: message };
+}
+
+export async function sendCopy(input: unknown): Promise<CopyResult> {
+  const visitor = await getVisitor();
+  if (!visitor) return { ok: false, reason: SIGNED_OUT_REASON };
+  const parsed = monthInput.safeParse(input);
+  if (!parsed.success) return { ok: false, reason: "The request was not valid." };
+  const result = await copyMonth({ ...parsed.data, actor: visitor.actor });
+  revalidatePath("/app", "layout");
+  return result;
+}
+
+export async function connectBooks(input: unknown): Promise<DecisionResult> {
+  const schema = z.object({ vendor: z.string().refine(isBooksVendor), isOn: z.boolean() });
+  return change(schema, input, changeBooks);
+}
+
+export async function approveAccounts(input: unknown): Promise<DecisionResult> {
+  const visitor = await getVisitor();
+  if (!visitor) return SIGNED_OUT;
+  const parsed = accountMappingInput.safeParse(input);
+  if (!parsed.success) return { ok: false, reason: "The request was not valid." };
+  if (visitor.actor.role !== "controller") return { ok: false, reason: CONTROLLER_ONLY };
+  try {
+    const known = await listTheirAccounts(parsed.data.vendor);
+    return await transaction((client) =>
+      saveAccountMapping(client, { ...parsed.data, known, actor: visitor.actor }),
+    );
+  } catch (error) {
+    console.error("The account mapping was not saved.", error);
+    return { ok: false, reason: "The list of accounts is not available. Try again later." };
+  } finally {
+    revalidatePath("/app", "layout");
+  }
 }
 
 /** Gives the visitor the role of a task and opens its page. */

@@ -49,8 +49,8 @@ export function RunView(props: { steps: RunStep[]; facts: [string, ReactNode][] 
         </dl>
         <h2 className="mt-5 text-[15px] font-semibold">What it cannot do</h2>
         <p className="mt-1">
-          This agent can look up payments and invoices and write a proposal. It has no way to post
-          an entry, send an email or move money.
+          This agent can read records and write a proposal. It has no way to post an entry, send an
+          email or move money.
         </p>
       </Panel>
     </div>

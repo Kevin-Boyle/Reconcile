@@ -76,7 +76,8 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("the simulator", () => {
     expect(await move("month")).toMatchObject({ ok: true, today: "2026-09-30" });
     expect(await getClock(getPool())).toMatchObject({ today: "2026-09-30", movedBy: 12 });
     const days = await getDayChecks(getPool(), 100);
-    expect(days).toHaveLength(50);
+    // 50 days, and the last day of the month that is not closed yet.
+    expect(days).toHaveLength(51);
     expect(days.flatMap((day) => day.failed)).toEqual([]);
     expect(await move("day", auditor)).toMatchObject({ ok: false });
     await getPool().query("update company.clock set today = $1", [LAST_DAY]);

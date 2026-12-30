@@ -10,6 +10,9 @@ export const SECRETS = {
   GOOGLE_CLIENT_SECRET: "From the Google Cloud OAuth client.",
   SALESFORCE_CLIENT_SECRET: "From an External Client App. Only for a private copy of the app.",
   HUBSPOT_ACCESS_TOKEN: "From a HubSpot private app. Only for a private copy of the app.",
+  QUICKBOOKS_CLIENT_SECRET: "From an Intuit developer app. Only for a private copy of the app.",
+  QUICKBOOKS_REFRESH_TOKEN: "For a QuickBooks sandbox company. The app replaces it as it expires.",
+  NETSUITE_PRIVATE_KEY: "The key of the NetSuite certificate, on one line of base64.",
   ANTHROPIC_API_KEY: "A separate key for this demo, with its own spending limit.",
   STRIPE_SECRET_KEY: "A test key from Stripe, for card payments. The app refuses a live key.",
   STRIPE_WEBHOOK_SECRET: "Proves that a payment message came from Stripe.",
@@ -101,4 +104,24 @@ export function requireSecret(name: SecretName): string {
   const value = getSecret(name);
   if (!value) throw new Error(`The secret ${name} is not set. Run: pnpm secrets set ${name}`);
   return value;
+}
+
+/**
+ * Keeps a new value of a secret that its vendor replaced. Only a Mac can save it. In a
+ * container the value lasts until the next start, and the log says so.
+ */
+export function replaceSecret(name: SecretName, value: string): void {
+  // The value goes into a command for the Keychain tool, so it can hold only these letters.
+  if (!/^[\w.~+/=-]+$/.test(value))
+    throw new Error(`The new ${name} has letters that are not safe.`);
+  saved.set(name, value);
+  if (process.platform !== "darwin" || process.env.SECRETS_DIR) {
+    console.warn(`${name} changed and could not be saved. Set it again before the next start.`);
+    return;
+  }
+  execFileSync("/usr/bin/security", ["-i"], {
+    input: `add-generic-password -U -s ${KEYCHAIN_SERVICE} -a ${name} -w ${value}\n`,
+    timeout: 10_000,
+    stdio: ["pipe", "ignore", "ignore"],
+  });
 }
