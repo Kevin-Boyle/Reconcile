@@ -9,22 +9,23 @@ export interface QueueItem {
   customer: string;
   amount: Cents;
   received: IsoDate;
-  state: "needs a match" | "proposal ready" | "agent working";
+  state: "needs a match" | "unknown sender" | "proposal ready" | "agent working";
 }
 
 /** Lists the payments that still have unapplied cash, oldest first. */
 export async function getQueue(db: Db): Promise<QueueItem[]> {
   const { rows } = await db.query(
-    `select p.id as "paymentId", c.name as customer, p.unapplied as amount, p.received,
+    `select p.id as "paymentId", coalesce(c.name, 'an unknown sender') as customer, p.unapplied as amount, p.received,
        case
          when exists (select 1 from company.proposals
                       where payment_id = p.id and status = 'waiting') then 'proposal ready'
          when exists (select 1 from company.agent_runs
                       where payment_id = p.id and status = 'running'
                         and started_at >= now() - interval '10 minutes') then 'agent working'
+         when p.customer_id is null then 'unknown sender'
          else 'needs a match'
        end as state
-     from company.payment_balances p join company.customers c on c.id = p.customer_id
+     from company.payment_balances p left join company.customers c on c.id = p.customer_id
      where p.unapplied > 0 order by p.received, p.id`,
   );
   return rows;

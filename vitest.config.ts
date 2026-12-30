@@ -8,5 +8,7 @@ export default defineConfig({
     // Files run one after another, because the database tests share the
     // database in TEST_DATABASE_URL. They delete and rebuild the demo company in it.
     fileParallelism: false,
+    // One rebuild of the demo company runs 18 months of history and takes about five seconds.
+    testTimeout: 20_000,
   },
 });

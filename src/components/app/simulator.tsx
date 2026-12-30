@@ -58,7 +58,7 @@ export function BreakIt(props: {
   const [busy, start] = useTransition();
   return (
     <Panel className="flex flex-col gap-4 p-5 sm:px-6">
-      <PanelTitle note="Send a bad payment and see what the platform does with it.">
+      <PanelTitle note="Cause a problem and see what the platform does with it.">
         Break it
       </PanelTitle>
       <ul className="divide-y divide-line border-line border-y">

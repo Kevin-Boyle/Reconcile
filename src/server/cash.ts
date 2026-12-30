@@ -9,12 +9,14 @@ import type { Role } from "./roles";
 
 export interface PaymentRecord {
   id: string;
-  customerId: number;
+  /** This is null if nobody knows who sent the money. */
+  customerId: number | null;
   customer: string;
   received: IsoDate;
   amount: Cents;
   unapplied: Cents;
   memo: string;
+  method: "bank" | "card";
 }
 
 export interface EarlierPayment {
@@ -31,8 +33,8 @@ export async function getToday(db: Db): Promise<IsoDate> {
 
 export async function getPayment(db: Db, id: string): Promise<PaymentRecord | null> {
   const { rows } = await db.query(
-    `select p.*, c.name as customer from company.payment_balances p
-     join company.customers c on c.id = p.customer_id where p.id = $1`,
+    `select p.*, coalesce(c.name, 'an unknown sender') as customer from company.payment_balances p
+     left join company.customers c on c.id = p.customer_id where p.id = $1`,
     [id],
   );
   const row = rows[0];
@@ -45,10 +47,11 @@ export async function getPayment(db: Db, id: string): Promise<PaymentRecord | nu
     amount: row.amount,
     unapplied: row.unapplied,
     memo: row.memo,
+    method: row.method,
   };
 }
 
-export async function getOpenInvoices(db: Db, customerId: number): Promise<OpenInvoice[]> {
+export async function getOpenInvoices(db: Db, customerId: number | null): Promise<OpenInvoice[]> {
   const { rows } = await db.query(
     `select number, issued, due, balance from company.invoice_balances
      where customer_id = $1 and balance > 0 order by issued, number`,
@@ -59,7 +62,7 @@ export async function getOpenInvoices(db: Db, customerId: number): Promise<OpenI
 
 export async function getEarlierPayments(
   db: Db,
-  customerId: number,
+  customerId: number | null,
   limit = 12,
 ): Promise<EarlierPayment[]> {
   const { rows } = await db.query(
@@ -145,24 +148,50 @@ export async function issueServiceInvoice(
   );
 }
 
-/** Records a bank transfer. The money stays in unapplied cash until it is matched. */
+/** Records a bank transfer or a card payment. The money stays in unapplied cash until it is matched. */
 export async function receivePayment(
   client: Client,
-  payment: { id: string; customerId: number; received: IsoDate; amount: Cents; memo: string },
+  payment: {
+    id: string;
+    customerId: number | null;
+    received: IsoDate;
+    amount: Cents;
+    memo: string;
+    method?: PaymentRecord["method"];
+    /** Where the payment came from, if it was not the simulator. */
+    source?: { system: string; id: string };
+  },
 ): Promise<void> {
+  const method = payment.method ?? "bank";
   await client.query(
     `insert into company.payments
-       (id, customer_id, received, amount, memo, source_system, source_id)
-     values ($1, $2, $3, $4, $5, 'simulated bank', $1)`,
-    [payment.id, payment.customerId, payment.received, payment.amount, payment.memo],
+       (id, customer_id, received, amount, memo, method, source_system, source_id)
+     values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [
+      payment.id,
+      payment.customerId,
+      payment.received,
+      payment.amount,
+      payment.memo,
+      method,
+      payment.source?.system ?? `simulated ${method}`,
+      payment.source?.id ?? payment.id,
+    ],
   );
+  if (method === "bank") {
+    await client.query(
+      "insert into company.bank_lines (date, amount, description) values ($1, $2, $3)",
+      [payment.received, payment.amount, `${payment.id} ${payment.memo}`],
+    );
+  }
   await postEntry(
     client,
     {
       date: payment.received,
       description: `Receive ${payment.id}`,
       lines: [
-        debit("cash", payment.amount, payment.id),
+        // The processor holds a card payment until it sends a payout.
+        debit(method === "card" ? "clearing" : "cash", payment.amount, payment.id),
         credit("unapplied", payment.amount, payment.id),
       ],
     },
@@ -198,6 +227,7 @@ export async function applyPayment(
 export async function applyByRules(client: Client, id: string, date: IsoDate): Promise<boolean> {
   const payment = await getPayment(client, id);
   if (!payment) throw new Error("The payment does not exist.");
+  if (payment.customerId === null) return false;
   const open = await getOpenInvoices(client, payment.customerId);
   const match = matchPayment({ amount: payment.unapplied, memo: payment.memo }, open);
   if (match.kind !== "applied") return false;

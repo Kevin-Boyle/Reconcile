@@ -1,13 +1,17 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { TaskList } from "@/components/app/tasks";
 import { PageHeader, Panel, PanelTitle, RowHead, Table, Tag, Td, Th } from "@/components/ui";
 import { formatDate } from "@/core/dates";
 import { formatCents } from "@/core/money";
+import { listDisputes, listWaitingAdjustments } from "@/server/adjustments";
 import { requireVisitor } from "@/server/auth";
+import { listDifferences } from "@/server/bank";
 import { listDrafts } from "@/server/billing";
 import { getPool } from "@/server/db";
 import { getActivity, getQueue } from "@/server/queue";
 import { isRole, ROLES } from "@/server/roles";
+import { isTransferDone } from "@/server/tasks";
 
 export const metadata: Metadata = { title: "Queue" };
 
@@ -15,12 +19,18 @@ export default async function QueuePage() {
   // Each page checks the sign-in itself. Next.js can send a page without its layout.
   await requireVisitor();
   const pool = getPool();
-  const [items, drafts, activity] = await Promise.all([
-    getQueue(pool),
-    listDrafts(pool),
-    getActivity(pool),
-  ]);
-  const count = items.length + drafts.length;
+  const [items, drafts, corrections, disputes, differences, activity, transferDone] =
+    await Promise.all([
+      getQueue(pool),
+      listDrafts(pool),
+      listWaitingAdjustments(pool),
+      listDisputes(pool),
+      listDifferences(pool, true),
+      getActivity(pool),
+      isTransferDone(pool),
+    ]);
+  const count =
+    items.length + drafts.length + corrections.length + disputes.length + differences.length;
   return (
     <>
       <PageHeader title="Queue">
@@ -28,6 +38,7 @@ export default async function QueuePage() {
           ? "Nothing is waiting for a decision."
           : `${count === 1 ? "One item needs" : `${count} items need`} a decision. The rules handled the rest.`}
       </PageHeader>
+      <TaskList done={transferDone ? ["transfer"] : []} />
       {count === 0 ? (
         <Panel className="px-5 py-6 sm:px-6">
           <PanelTitle>All the work is done</PanelTitle>
@@ -64,6 +75,50 @@ export default async function QueuePage() {
                   <Td right>{formatCents(draft.draft.total)}</Td>
                 </tr>
               ))}
+              {corrections.map((item) => (
+                <tr key={item.id}>
+                  <RowHead>
+                    <Link href={`/app/corrections/${item.id}`} className="font-medium">
+                      Approve a {item.kind} for {item.customer}
+                    </Link>
+                  </RowHead>
+                  <Td>
+                    <Tag tone="warn">Waits for approval</Tag>
+                  </Td>
+                  <Td className="hidden sm:table-cell">{formatDate(item.requested)}</Td>
+                  <Td right>{formatCents(item.amount)}</Td>
+                </tr>
+              ))}
+              {disputes.map((item) => (
+                <tr key={item.id}>
+                  <RowHead>
+                    <Link href={`/app/invoices/${item.invoiceNumber}`} className="font-medium">
+                      Answer a dispute from {item.customer}
+                    </Link>
+                  </RowHead>
+                  <Td>
+                    <Tag tone="warn">Disputed</Tag>
+                  </Td>
+                  <Td className="hidden sm:table-cell">{formatDate(item.opened)}</Td>
+                  <Td right>{formatCents(item.amount)}</Td>
+                </tr>
+              ))}
+              {differences.map((item) => (
+                <tr key={item.id}>
+                  <RowHead>
+                    <Link href="/app/bank" className="font-medium">
+                      Explain a difference at the bank
+                    </Link>
+                  </RowHead>
+                  <Td>
+                    <Tag tone="warn">
+                      {item.kind === "bank line" ? "Not in the ledger" : "Short payout"}
+                    </Tag>
+                  </Td>
+                  <Td className="hidden sm:table-cell">{formatDate(item.found)}</Td>
+                  <Td right>{formatCents(Math.abs(item.amount))}</Td>
+                </tr>
+              ))}
               {items.map((item) => (
                 <tr key={item.paymentId}>
                   <RowHead>
@@ -72,7 +127,13 @@ export default async function QueuePage() {
                     </Link>
                   </RowHead>
                   <Td>
-                    <Tag tone={item.state === "needs a match" ? "plain" : "agent"}>
+                    <Tag
+                      tone={
+                        item.state === "needs a match" || item.state === "unknown sender"
+                          ? "plain"
+                          : "agent"
+                      }
+                    >
                       {item.state[0]?.toUpperCase() + item.state.slice(1)}
                     </Tag>
                   </Td>
@@ -92,7 +153,7 @@ export default async function QueuePage() {
           <ul className="mt-2 flex flex-col gap-1.5">
             {activity.map((event) => (
               <li key={event.id}>
-                Visitor {event.visitorNumber}
+                {event.visitorNumber === null ? "The company" : `Visitor ${event.visitorNumber}`}
                 {isRole(event.role) && `, as ${ROLES[event.role].toLowerCase()},`} {event.action} (
                 {event.subject})
               </li>

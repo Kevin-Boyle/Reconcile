@@ -82,7 +82,7 @@ test("a visitor breaks it, fixes it by hand and moves the clock", async ({ brows
   await expect(page.getByText(/It is now Aug 31, 2026/)).toBeVisible();
 
   await page.getByRole("link", { name: "See the checks on the books" }).click();
-  await expect(page.getByRole("row", { name: /Aug 31, 2026/ })).toContainText("All 9 passed");
+  await expect(page.getByRole("row", { name: /Aug 31, 2026/ })).toContainText("All 11 passed");
   await expect(page.getByText("Failed:")).toHaveCount(0);
 });
 
@@ -98,6 +98,7 @@ test("the signed-in pages fit a phone", async ({ browser }) => {
     "/app/contracts",
     "/app/contracts/C-0308",
     "/app/reports",
+    "/app/bank",
     "/app/ledger",
     "/app/simulator",
     "/checks",
@@ -118,7 +119,7 @@ test("a copied page request shows nothing without the sign-in cookie", async ({ 
     if (headers.rsc && !headers["next-router-prefetch"])
       requests.push({ url: request.url(), headers });
   });
-  for (const name of ["Ledger", "Contracts", "Reports", "Queue"]) {
+  for (const name of ["Ledger", "Contracts", "Bank", "Reports", "Queue"]) {
     await page.getByRole("link", { name, exact: true }).click();
     await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
   }
@@ -157,4 +158,81 @@ test("the account owner corrects a meter error and issues the invoice", async ({
   await expect(page.getByText("Not paid yet.")).toBeVisible();
   await page.goto("/checks");
   await expect(page.getByText("Failed:")).toHaveCount(0);
+});
+
+test("a dispute becomes a credit memo that the controller approves", async ({ browser }) => {
+  const page = await visitor(browser, "dispute");
+  await page.getByRole("link", { name: "Simulator" }).click();
+  await page.getByRole("button", { name: "Send: Dispute an invoice" }).click();
+  await page.getByRole("link", { name: "Open the invoice" }).click();
+  await page.getByRole("button", { name: "Accept the dispute" }).click();
+  await expect(page.getByRole("heading", { name: /Credit memo of/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Approve" })).toBeDisabled();
+  await page.getByLabel("Role").selectOption({ label: "Controller" });
+  await page.getByRole("button", { name: "Approve" }).click();
+  await expect(page.getByText(/^Ledger entry/)).toBeVisible();
+  await expect(page.getByRole("row", { name: /Usage revenue/ })).toBeVisible();
+});
+
+test("a payment from an unknown company finds its customer", async ({ browser }) => {
+  const page = await visitor(browser, "stranger");
+  await page.getByRole("link", { name: "Simulator" }).click();
+  await page.getByRole("button", { name: "Send: Pay from an unknown company" }).click();
+  await page.getByRole("link", { name: "Open the payment" }).click();
+  await page.getByRole("button", { name: "Record the sender" }).click();
+  await expect(page.getByText(/Posted as JE-\d+/)).toBeVisible();
+  await page.goto("/checks");
+  await expect(page.getByText("Failed:")).toHaveCount(0);
+});
+
+test("a new visitor finishes each guided task", async ({ browser }) => {
+  const page = await visitor(browser, "tasks");
+  await page.getByRole("button", { name: "Start: Approve a credit" }).click();
+  await expect(page.getByRole("complementary", { name: "Task" })).toBeVisible();
+  await page.getByRole("button", { name: "Approve" }).click();
+  await expect(page.getByText(/^Ledger entry/)).toBeVisible();
+
+  await page.getByRole("link", { name: "Back to the tasks" }).click();
+  await page.getByRole("button", { name: "Start: Find out why" }).click();
+  await page.getByRole("button", { name: /smaller than a year/ }).click();
+  await expect(page.getByText(/fixed fees alone come to \$82,680/)).toBeVisible();
+
+  await page.getByRole("link", { name: "Back to the tasks" }).click();
+  await page.getByRole("button", { name: "Start: Match a transfer" }).click();
+  await expect(
+    page.getByRole("heading", { name: /Match a payment from Alder Finch/ }),
+  ).toBeVisible();
+});
+
+test("the bank page explains a short payout", async ({ browser }) => {
+  const page = await visitor(browser, "bank");
+  await page.getByRole("link", { name: "Simulator" }).click();
+  await page.getByRole("button", { name: "Send: Send a short payout" }).click();
+  await page.getByRole("link", { name: "Open the bank page" }).click();
+  await page.getByRole("button", { name: "Ask the processor for the rest" }).click();
+  await expect(page.getByText(/sends the rest tomorrow/)).toBeVisible();
+  await page.getByRole("link", { name: "Simulator" }).click();
+  await page.getByRole("button", { name: "Next day" }).click();
+  await expect(page.getByText(/It is now/)).toBeVisible();
+  await page.goto("/app/bank");
+  await expect(page.getByText(/posted as JE-\d+/)).toBeVisible();
+  await page.goto("/checks");
+  await expect(page.getByText("Failed:")).toHaveCount(0);
+});
+
+test("a card payment settles an invoice and waits at the processor", async ({ browser }) => {
+  const page = await visitor(browser, "card");
+  await page.getByRole("link", { name: "Simulator" }).click();
+  await page.getByRole("link", { name: /^Open invoice/ }).click();
+  await page.getByRole("button", { name: "Try a card that is declined" }).click();
+  await expect(page.getByText(/The card was declined/)).toBeVisible();
+  await page.getByRole("button", { name: /^Pay \$/ }).click();
+  await expect(page.getByText(/Nothing is owed/)).toBeVisible();
+  await page.goto("/checks");
+  await expect(page.getByText("Failed:")).toHaveCount(0);
+});
+
+test("the webhook address refuses a message when Stripe is off", async ({ request }) => {
+  const reply = await request.post("/api/stripe/webhook", { data: { type: "x" } });
+  expect(reply.status()).toBe(404);
 });

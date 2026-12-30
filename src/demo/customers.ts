@@ -20,11 +20,14 @@ export interface DemoCustomer {
   habit: Habit;
   contract: Contract;
   meter?: Meter;
+  paysByCard?: boolean;
   purchaseOrders?: { number: string; value: Cents; starts: IsoDate; ends: IsoDate }[];
 }
 
 const SEAT_PRICE = 40;
 const MONTHS = 36;
+/** 1.5% a month, stored as a yearly rate. */
+const LATE_CHARGE = { annualRateBps: 1800, graceDays: 5 };
 
 /** Splits a monthly fee into a platform fee and seats at a fixed price. */
 function make(
@@ -82,6 +85,8 @@ function make(
       alignment: start.endsWith("-01") ? "calendar" : "anniversary",
       netDays: options.terms ?? 30,
       promoCredit: 0,
+      // A customer that pays in batches agreed no late charge clause.
+      ...(habit !== "in batches" && { lateCharge: LATE_CHARGE }),
       recurring,
       usage: options.usage
         ? [{ id: "api", name: "API calls", allowance: 1_000_000, overagePrice: unitPrice(0.004) }]
@@ -128,7 +133,7 @@ const brightwaterCustomer: DemoCustomer = {
 };
 
 /** All of these companies are invented. Alder Finch Freight is in its own file. */
-export const demoCustomers: readonly DemoCustomer[] = [
+const customers: readonly DemoCustomer[] = [
   make(301, "Bramblecote Dental Group", "on time", 2400, "2025-03-01"),
   make(302, "Copperline Title", "early", 5150, "2025-03-01", { usage: 1_120_000 }),
   make(303, "Dunmarrow Insurance", "late", 7300, "2025-03-01", { usage: 1_260_000 }),
@@ -179,3 +184,11 @@ export const demoCustomers: readonly DemoCustomer[] = [
     seats: [seats(2, 150, "temporary burst"), seats(4, 0, "standard")],
   }),
 ];
+
+/** Small customers pay by card. */
+const PAYS_BY_CARD = new Set(["C-0304", "C-0309", "C-0316", "C-0323", "C-0324"]);
+
+export const demoCustomers: readonly DemoCustomer[] = customers.map((customer) => ({
+  ...customer,
+  paysByCard: PAYS_BY_CARD.has(customer.contract.id),
+}));
