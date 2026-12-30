@@ -364,7 +364,7 @@ test("a bill that does not match is explained, resolved and paid", async ({ brow
 
   await page.getByRole("link", { name: "Purchasing", exact: true }).first().click();
   await page.getByLabel("Role").selectOption({ label: "Billing specialist" });
-    await expect(page.getByRole("checkbox", { name: /PD-2041/ })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: /PD-2041/ })).toBeChecked();
   for (const box of await page.getByRole("checkbox", { name: /Tamsin|Bramley|Orrin/ }).all()) {
     await box.uncheck();
   }
