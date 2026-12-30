@@ -15,6 +15,9 @@ function subjectOf(run: SavedRun): { href: string; back: string; subject: string
   if (run.orderId) {
     return { href: `/app/orders/${run.orderId}`, back: "order", subject: "contract" };
   }
+  if (run.billId) {
+    return { href: `/app/purchasing/bills/${run.billId}`, back: "bill", subject: "bill" };
+  }
   if (run.month) return { href: "/app/close", back: "close", subject: "close" };
   return { href: `/app/payments/${run.paymentId}`, back: "payment", subject: "payment" };
 }

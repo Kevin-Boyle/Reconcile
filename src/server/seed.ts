@@ -12,6 +12,7 @@ import type { Client } from "./db";
 import { FIRST_INVOICE } from "./ledger";
 import { recordExceptions } from "./orders";
 import { FIRST_DAY, prepareTrouble, recordChecks, runDay, sendPayment } from "./simulator";
+import { addSuppliers } from "./suppliers";
 
 const WIRE_FEE = { amount: 4215, description: "INTERNATIONAL WIRE FEE" };
 const HISTORY_STARTS: IsoDate = "2025-03-01";
@@ -26,9 +27,10 @@ export async function resetCompany(client: Client): Promise<void> {
   await client.query(await readFile(join(process.cwd(), "db/schema.sql"), "utf8"));
   await client.query("insert into company.clock (today) values ($1)", [FIRST_DAY]);
   await client.query(
-    "insert into company.counters values ('entry', 1000), ('invoice', $1), ('bank', 7000), ('purchase order', 9000), ('payout', 300), ('contract', 400)",
+    "insert into company.counters values ('entry', 1000), ('invoice', $1), ('bank', 7000), ('purchase order', 9000), ('payout', 300), ('contract', 400), ('vendor order', 5100), ('payment run', 100)",
     [FIRST_INVOICE],
   );
+  await addSuppliers(client);
   const customerId = await addCustomer(client, alderFinch.customer);
   for (const { contract, habit, meter, paysByCard, purchaseOrders } of demoCustomers) {
     const id = await addCustomer(client, contract.customer);

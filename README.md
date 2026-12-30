@@ -20,7 +20,8 @@ It takes a signed order through billing, payment and the general ledger. The com
 - **Contract reading**: an agent lists the terms of a signed contract with the clause for each one. Code compares them with the CRM and with the standard terms, and the right role confirms or rejects them. Then the contract bills.
 - **Month-end close**: a list of steps, a statement of income and a balance sheet for each month, and a lock that the database enforces. An agent explains the large movements from figures that code calculated.
 - **A copy of the ledger** for QuickBooks or NetSuite after a month is locked. A repeated send makes no duplicate. The demo sends it to a sample package inside the app. The code for a real account has not been tested with one.
-- **Five guided tasks** for new visitors. Each one gives the visitor the role that it needs.
+- **Purchasing**: suppliers, purchase orders, deliveries and bills. An agent reads a PDF bill, and code compares it with the order and with what arrived. A bill that agrees is approved without a person. Any other bill is held with the reasons, and the right role pays what is owed or rejects it. A payment run needs one role to prepare it and another to approve it.
+- **Six guided tasks** for new visitors. Each one gives the visitor the role that it needs.
 - **120 test payments with known answers** in `src/eval`, scored against the matching rules. The agent has not been scored yet.
 
 The agent run in the tour is an example written by hand, and it says so on screen. The signed-in version shows the same example when the server has no Claude API key. The agent code is tested with scripted replies and has not run against the live API yet. Google sign-in has not been tested with a real Google account.

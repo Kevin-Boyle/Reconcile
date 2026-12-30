@@ -23,6 +23,12 @@ const names: [keyof AccountMapping["accounts"], string][] = [
   ["lateCharges", "Late Fee Income"],
   ["processingFees", "Bank and Card Fees"],
   ["badDebt", "Bad Debts"],
+  ["payable", "Accounts Payable (A/P)"],
+  ["received", "Received Not Billed"],
+  ["hosting", "Hosting Costs"],
+  ["contractors", "Subcontractors"],
+  ["rent", "Rent or Lease"],
+  ["equipment", "Office Equipment"],
 ];
 const FIRST_ID: Record<BooksVendor, number> = { quickbooks: 35, netsuite: 211 };
 
@@ -41,7 +47,7 @@ const qbLine = z.object({
   JournalEntryLineDetail: z.object({
     PostingType: z.enum(["Debit", "Credit"]),
     AccountRef: z.object({ value: z.string() }),
-    Entity: z.object({ EntityRef: z.object({ value: z.string() }) }).optional(),
+    Entity: z.object({ Type: z.string(), EntityRef: z.object({ value: z.string() }) }).optional(),
   }),
 });
 
@@ -55,7 +61,7 @@ export function sampleQuickbooks(store: SampleStore): Call {
     },
   });
   const accounts = sampleAccounts("quickbooks");
-  const receivable = defaultAccounts("quickbooks").accounts.receivable;
+  const { payable, receivable } = defaultAccounts("quickbooks").accounts;
   return async (_method, path, body) => {
     const url = new URL(path, "https://sample.invalid");
     const key = url.searchParams.get("requestid") ?? "";
@@ -67,12 +73,15 @@ export function sampleQuickbooks(store: SampleStore): Call {
     }
     if (query) {
       const name = query.match(/DisplayName = '(.*)'$/)?.[1]?.replace(/\\(.)/g, "$1") ?? "";
-      const id = await store.find("customer", name);
-      return ok({ QueryResponse: id ? { Customer: [{ Id: id }] } : {} });
+      const type = query.includes("from Vendor") ? "Vendor" : "Customer";
+      const id = await store.find(type.toLowerCase(), name);
+      return ok({ QueryResponse: id ? { [type]: [{ Id: id }] } : {} });
     }
-    if (url.pathname.endsWith("/customer")) {
+    for (const type of ["Customer", "Vendor"]) {
+      const kind = type.toLowerCase();
+      if (!url.pathname.endsWith(`/${kind}`)) continue;
       const { DisplayName } = z.object({ DisplayName: z.string() }).parse(body);
-      return ok({ Customer: { Id: await store.add("customer", DisplayName, { DisplayName }) } });
+      return ok({ [type]: { Id: await store.add(kind, DisplayName, { DisplayName }) } });
     }
     const { Line } = z.object({ Line: z.array(qbLine) }).parse(body);
     let total = 0;
@@ -82,10 +91,13 @@ export function sampleQuickbooks(store: SampleStore): Call {
           `Invalid Reference Id: Accounts element id ${detail.AccountRef.value} not found`,
         );
       }
-      if (detail.AccountRef.value === receivable && !detail.Entity) {
+      if (detail.AccountRef.value === receivable && detail.Entity?.Type !== "Customer") {
         return refuse(
           "When you use Accounts Receivable, you must choose a customer in the Name field.",
         );
+      }
+      if (detail.AccountRef.value === payable && detail.Entity?.Type !== "Vendor") {
+        return refuse("When you use Accounts Payable, you must choose a vendor in the Name field.");
       }
       total += Math.round(Amount * 100) * (detail.PostingType === "Debit" ? 1 : -1);
     }
@@ -114,7 +126,7 @@ export function sampleNetsuite(store: SampleStore): Call {
       return ok({ items: accounts.map(({ id, name }) => ({ id, fullname: name })) });
     }
     const [type = "", eid] = path.replace("/services/rest/record/v1/", "").split("/eid:");
-    const kind = type === "customer" ? "customer" : "entry";
+    const kind = type === "customer" || type === "vendor" ? type : "entry";
     if (method === "GET") {
       const id = await store.find(kind, eid ?? "");
       return id ? ok({ id }) : { status: 404, location: null, body: null };

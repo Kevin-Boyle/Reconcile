@@ -70,6 +70,14 @@ export const ENTRY_CUSTOMER = `
     (select p.customer_id from company.applications a join company.payments p on p.id = a.payment_id
      where a.entry_id = e.id limit 1))`;
 
+/** Finds the supplier of an entry through its delivery or its bill. */
+export const ENTRY_VENDOR = `
+  coalesce(
+    (select o.vendor_id from company.deliveries d join company.vendor_orders o on o.number = d.order_number
+     where e.source_type = 'delivery' and d.id::text = e.source_id),
+    (select vendor_id from company.bills
+     where e.source_type in ('bill', 'bill payment') and id::text = e.source_id))`;
+
 const SOURCES: Record<string, string> = {
   payment: "Customer payments",
   payout: "Card payouts",
@@ -78,6 +86,9 @@ const SOURCES: Record<string, string> = {
   allowance: "Expected losses",
   adjustment: "Corrections",
   difference: "Bank differences",
+  delivery: "Deliveries from suppliers",
+  bill: "Supplier bills",
+  "bill payment": "Payments to suppliers",
 };
 
 /** Finds the accounts that moved a lot, with the causes. Code does all of the arithmetic. */
@@ -85,13 +96,14 @@ export async function getMovements(db: Db, month: IsoDate): Promise<Movement[]> 
   const before = addMonths(month, -1);
   const [current, previous] = await Promise.all([getFigures(db, month), getFigures(db, before)]);
   const { rows } = await db.query(
-    `select l.account, e.source_type as source, c.name as customer,
+    `select l.account, e.source_type as source, coalesce(c.name, v.name) as customer,
        coalesce(sum(l.debit - l.credit) filter (where e.date >= $2), 0)::bigint as now,
        coalesce(sum(l.debit - l.credit) filter (where e.date < $2), 0)::bigint as earlier
      from company.entry_lines l
-     join (select e.*, ${ENTRY_CUSTOMER} as customer_id from company.entries e
-           where e.date between $1 and $3) e on e.id = l.entry_id
+     join (select e.*, ${ENTRY_CUSTOMER} as customer_id, ${ENTRY_VENDOR} as vendor_id
+           from company.entries e where e.date between $1 and $3) e on e.id = l.entry_id
      left join company.customers c on c.id = e.customer_id
+     left join company.vendors v on v.id = e.vendor_id
      group by 1, 2, 3`,
     [before, month, monthEnd(month)],
   );
@@ -104,7 +116,7 @@ export async function getMovements(db: Db, month: IsoDate): Promise<Movement[]> 
     now: Cents;
     earlier: Cents;
   }[]) {
-    // For income, a customer is the useful cause. For a balance, it is the kind of entry.
+    // For income, a customer or a supplier is the useful cause. For a balance, it is the kind of entry.
     const source = SOURCES[row.source] ?? row.source;
     const label = isFlow(row.account) ? (row.customer ?? source) : source;
     const change = isFlow(row.account) ? row.now - row.earlier : row.now;
@@ -144,6 +156,8 @@ export interface CloseState {
   saved: SavedClose | null;
   usage: { amount: Cents; customers: number };
   revenue: { amount: Cents; contracts: number };
+  /** What suppliers delivered and did not bill by the end of the month. */
+  deliveries: { amount: Cents; suppliers: number };
   /** What the company expects to lose, at the end of the month. */
   allowance: Cents;
   bank: { bank: Cents; cash: Cents; open: Cents; openCount: number };
@@ -167,6 +181,12 @@ export async function getClose(db: Db, month: IsoDate): Promise<CloseState | nul
        (select json_build_object('amount', coalesce(sum(amount), 0),
           'customers', count(distinct contract_id) filter (where amount > 0))
         from company.usage_months where month = p.month) as usage,
+              (select json_build_object('amount', coalesce(sum(owed), 0), 'suppliers', count(*)) from (
+          select sum(l.credit - l.debit) as owed
+          from (select e.*, ${ENTRY_VENDOR} as vendor_id from company.entries e
+                where e.date <= $2 and e.source_type in ('delivery', 'bill')) e
+          join company.entry_lines l on l.entry_id = e.id and l.account = 'received'
+          group by e.vendor_id having sum(l.credit - l.debit) <> 0) v) as deliveries,
        (select json_build_object('amount', coalesce(sum(l.credit), 0),
           'contracts', count(distinct e.contract_id))
         from company.entries e join company.entry_lines l on l.entry_id = e.id

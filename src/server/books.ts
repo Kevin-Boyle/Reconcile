@@ -22,7 +22,7 @@ import {
 import { type IsoDate, monthEnd } from "@/core/dates";
 import { ACCOUNTS, type AccountKey } from "@/core/ledger";
 import { type Actor, type DecisionResult, getToday, lockCompany, recordAudit } from "./cash";
-import { ENTRY_CUSTOMER, monthName } from "./close";
+import { ENTRY_CUSTOMER, ENTRY_VENDOR, monthName } from "./close";
 import { usesAccount } from "./config";
 import { CONTROLLER_ONLY } from "./crm";
 import { type Client, type Db, getPool, transaction } from "./db";
@@ -294,19 +294,23 @@ async function listCopyEntries(db: Db, month: IsoDate): Promise<(CopyEntry & { i
     `select e.id, e.number, e.date, e.description,
        (select extract(epoch from started_at)::bigint from company.clock) as run,
        (select json_build_object('id', c.id, 'name', c.name) from company.customers c
-        where c.id = e.customer_id) as customer,
+                where c.id = e.customer_id) as customer,
+       (select json_build_object('id', v.id, 'name', v.name) from company.vendors v
+        where v.id = e.vendor_id) as vendor,
        (select json_agg(json_build_object('account', l.account, 'debit', l.debit,
           'credit', l.credit, 'note', l.note) order by l.line_number)
         from company.entry_lines l where l.entry_id = e.id) as lines
-     from (select e.*, ${ENTRY_CUSTOMER} as customer_id from company.entries e
-           where e.date between $1 and $2) e order by e.id`,
+     from (select e.*, ${ENTRY_CUSTOMER} as customer_id, ${ENTRY_VENDOR} as vendor_id
+           from company.entries e where e.date between $1 and $2) e order by e.id`,
     [month, monthEnd(month)],
   );
-  return rows.map(({ customer, run, ...entry }) => ({
-    ...entry,
-    key: `R${run.toString(36)}-E${entry.id}`,
-    customer: customer && { key: `R${run.toString(36)}-C${customer.id}`, name: customer.name },
-  }));
+  return rows.map(({ customer, run, vendor, ...entry }) => {
+    const start = `R${run.toString(36)}`;
+    const party = customer
+      ? { kind: "customer", key: `${start}-C${customer.id}`, name: customer.name }
+      : vendor && { kind: "vendor", key: `${start}-V${vendor.id}`, name: vendor.name };
+    return { ...entry, key: `${start}-E${entry.id}`, party };
+  });
 }
 
 export interface CopyState {

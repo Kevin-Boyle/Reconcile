@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { isBooksVendor } from "@/accounting/books";
 import { isVendor, VENDORS } from "@/crm/order";
+import { isCatalogItem } from "@/demo/suppliers";
 import {
   type AdjustmentKind,
   decideAdjustment,
@@ -54,6 +55,15 @@ import {
 } from "@/server/crm";
 import { type Client, getPool, transaction } from "@/server/db";
 import { decideOrder, decideTwin, requestReading } from "@/server/orders";
+import {
+  decideBill,
+  decideRun,
+  decideVendorOrder,
+  MAX_ITEMS,
+  prepareRun,
+  requestBillReading,
+  requestOrder,
+} from "@/server/purchasing";
 import { isRole, type Role } from "@/server/roles";
 import { advanceClock, isTrouble, makeTrouble } from "@/server/simulator";
 import { isTask } from "@/server/task-list";
@@ -359,6 +369,52 @@ export async function approveAccounts(input: unknown): Promise<DecisionResult> {
   } finally {
     revalidatePath("/app", "layout");
   }
+}
+
+const billId = z.object({ id: z.int().positive() });
+
+export async function readBill(input: unknown): Promise<DecisionResult> {
+  const visitor = await getVisitor();
+  if (!visitor) return SIGNED_OUT;
+  const parsed = billId.safeParse(input);
+  if (!parsed.success) return { ok: false, reason: "The request was not valid." };
+  if (visitor.actor.role === "auditor") return { ok: false, reason: READ_ONLY };
+  const result = await requestBillReading(parsed.data.id, {
+    id: visitor.userId,
+    actor: visitor.actor,
+  });
+  revalidatePath("/app", "layout");
+  return result;
+}
+
+export async function answerBill(input: unknown): Promise<DecisionResult> {
+  return change(billId.extend({ how: z.enum(["matched", "billed", "reject"]) }), input, decideBill);
+}
+
+export async function orderItems(input: unknown): Promise<DecisionResult & { number?: string }> {
+  const schema = z.object({
+    item: z.string().refine(isCatalogItem),
+    quantity: z.int().min(1).max(MAX_ITEMS),
+  });
+  return change(schema, input, requestOrder);
+}
+
+export async function answerVendorOrder(input: unknown): Promise<DecisionResult> {
+  const schema = z.object({ number: z.string().max(20), approve: z.boolean() });
+  return change(schema, input, decideVendorOrder);
+}
+
+export async function startRun(input: unknown): Promise<DecisionResult> {
+  return change(
+    z.object({ bills: z.array(z.int().positive()).min(1).max(100) }),
+    input,
+    prepareRun,
+  );
+}
+
+export async function answerRun(input: unknown): Promise<DecisionResult> {
+  const schema = z.object({ number: z.string().max(20), approve: z.boolean() });
+  return change(schema, input, decideRun);
 }
 
 /** Gives the visitor the role of a task and opens its page. */

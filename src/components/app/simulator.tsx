@@ -19,7 +19,7 @@ export function ClockPanel({ movedText, disabled }: { movedText: string; disable
       <PanelTitle note={movedText}>Move the clock</PanelTitle>
       <p>
         Each day, the platform issues the invoices that are due and the customers send payments. The
-        rules match what they can, and the rest goes to the queue.
+        rules match what they can, and the rest goes to the queue. Suppliers deliver and send bills.
       </p>
       <div className="flex flex-wrap gap-2.5">
         <Button look="primary" disabled={busy || disabled} onClick={() => move("day")}>
@@ -40,7 +40,8 @@ export function ClockPanel({ movedText, disabled }: { movedText: string; disable
             <Link href="/app">
               {result.summary.payments - result.summary.matched} went to the queue
             </Link>
-            .
+            . Suppliers sent {count(result.summary.bills, "bill")}, and{" "}
+            <Link href="/app/purchasing">{result.summary.billsToDecide} wait for a person</Link>.
           </p>
         )}
       </div>

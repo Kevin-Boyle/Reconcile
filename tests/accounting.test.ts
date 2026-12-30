@@ -21,7 +21,7 @@ const entry: CopyEntry = {
   number: "JE-1001",
   date: "2026-07-31",
   description: "Issue INV-2280",
-  customer: { key: "Rabc-C1", name: "O'Hara \\ Sons" },
+  party: { kind: "customer", key: "Rabc-C1", name: "O'Hara \\ Sons" },
   lines: [
     { account: "receivable", debit: 1046710, credit: 0, note: null },
     { account: "deferred", debit: 0, credit: 1046710, note: "Billed early" },
@@ -85,10 +85,37 @@ describe("the copy to an accounting package", () => {
     );
   });
 
+  it("names the supplier on a bill, because both packages need one", async () => {
+    const bill: CopyEntry = {
+      ...entry,
+      key: "Rabc-E2",
+      party: { kind: "vendor", key: "Rabc-V1", name: "Bramley Offices" },
+      lines: [
+        { account: "received", debit: 950_000, credit: 0, note: null },
+        { account: "payable", debit: 0, credit: 950_000, note: null },
+      ],
+    };
+    const qb = watch(sampleQuickbooks(memoryStore()));
+    await quickbooks(qb.call, "123").send(bill, defaultAccounts("quickbooks"));
+    expect(decodeURIComponent(qb.requests[0]?.path ?? "")).toContain("from Vendor where");
+    expect(qb.requests.at(-1)?.body).toMatchObject({
+      Line: [{}, { JournalEntryLineDetail: { Entity: { Type: "Vendor" } } }],
+    });
+    await expect(
+      quickbooks(qb.call, "123").send({ ...bill, party: null }, defaultAccounts("quickbooks")),
+    ).rejects.toThrow(/you must choose a vendor/);
+    const ns = watch(sampleNetsuite(memoryStore()));
+    await netsuite(ns.call).send(bill, defaultAccounts("netsuite"));
+    expect(ns.requests[1]).toMatchObject({
+      path: "/services/rest/record/v1/vendor",
+      body: { companyName: "Bramley Offices" },
+    });
+  });
+
   it("gives the words of QuickBooks when it refuses an entry", async () => {
     const books = quickbooks(sampleQuickbooks(memoryStore()), "123");
     await expect(
-      books.send({ ...entry, customer: null }, defaultAccounts("quickbooks")),
+      books.send({ ...entry, party: null }, defaultAccounts("quickbooks")),
     ).rejects.toThrow(/you must choose a customer/);
     await expect(books.send(entry, { accounts: {}, subsidiary: null })).rejects.toThrow(
       RefusedEntry,

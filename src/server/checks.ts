@@ -87,6 +87,13 @@ export async function checkBooks(db: Db): Promise<BookCheck[]> {
             (select min(substring(number from 4)::bigint) from company.entries) - 1 as first_value
           from company.counters where name = 'entry') c) as numbers,
        (select count(*)::int from company.invoices where source_system = 'billing') as invoices,
+              (select coalesce(sum(amount), 0)::bigint from company.bills where status = 'approved') as payable,
+       (select coalesce(sum((d ->> 'quantity')::bigint * (o ->> 'unitPrice')::bigint), 0)::bigint
+        from company.deliveries v cross join jsonb_array_elements(v.lines) d
+        join company.vendor_orders p on p.number = v.order_number
+        cross join jsonb_array_elements(p.lines) o where o ->> 'item' = d ->> 'item')
+       - (select coalesce(sum((a ->> 'quantity')::bigint * (a ->> 'orderPrice')::bigint), 0)::bigint
+          from company.bills cross join jsonb_array_elements(accepted) a) as received,
        (select last_value - $1 from company.counters where name = 'invoice') as invoice_numbers`,
     [FIRST_INVOICE],
   );
@@ -110,6 +117,14 @@ export async function checkBooks(db: Db): Promise<BookCheck[]> {
     {
       label: "Card payments on their way equal the payment clearing account",
       passed: bank.clearing === bank.inTransit + bank.missing,
+    },
+    {
+      label: "Approved bills equal the accounts payable account",
+      passed: -(balances.payable ?? 0) === totals.payable,
+    },
+    {
+      label: "Deliveries without a bill equal their account",
+      passed: -(balances.received ?? 0) === totals.received,
     },
     ...(await checkContracts(db)),
     { label: "Entry numbers have no gaps", passed: totals.entries === totals.numbers },
