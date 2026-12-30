@@ -4,6 +4,7 @@ import {
   accountFor,
   type Books,
   type Call,
+  type CopyEntry,
   RefusedEntry,
   type Reply,
   shorten,
@@ -29,25 +30,28 @@ function read<T>(reply: Reply, schema: z.ZodType<T>): T {
   return schema.parse(reply.body);
 }
 
-/** Copies entries to QuickBooks Online. It reads only the lists of accounts and customers. */
+/** Copies entries to QuickBooks Online. It reads only the lists of accounts, customers and vendors. */
 export function quickbooks(call: Call, realm: string): Books {
   const base = `/v3/company/${realm}`;
   const query = async (text: string) =>
     call("GET", `${base}/query?query=${encodeURIComponent(text)}&${VERSION}`);
-  const customers = new Map<string, Promise<string>>();
+  const parties = new Map<string, Promise<string>>();
 
-  const findCustomer = async (key: string, name: string): Promise<string> => {
+  const findParty = async (party: NonNullable<CopyEntry["party"]>): Promise<string> => {
+    const { key, kind, name } = party;
+    const type = kind === "vendor" ? "Vendor" : "Customer";
     // The name goes into a query, so a quote or a backslash in it must stay text.
     const safe = name.replace(/[\\']/g, "\\$&");
     const found = read(
-      await query(`select * from Customer where DisplayName = '${safe}'`),
-      z.object({ QueryResponse: z.object({ Customer: z.array(id).optional() }) }),
-    ).QueryResponse.Customer?.[0];
-    if (found) return found.Id;
-    const made = await call("POST", `${base}/customer?${VERSION}&requestid=${key}`, {
+      await query(`select * from ${type} where DisplayName = '${safe}'`),
+      z.object({ QueryResponse: z.record(z.string(), z.unknown()) }),
+    ).QueryResponse[type];
+    const [first] = z.array(id).parse(found ?? []);
+    if (first) return first.Id;
+    const made = await call("POST", `${base}/${kind}?${VERSION}&requestid=${key}`, {
       DisplayName: name,
     });
-    return read(made, z.object({ Customer: id })).Customer.Id;
+    return id.parse(read(made, z.record(z.string(), z.unknown()))[type]).Id;
   };
 
   return {
@@ -64,12 +68,12 @@ export function quickbooks(call: Call, realm: string): Books {
     },
 
     async send(entry, mapping) {
-      const { customer } = entry;
-      let customerId: string | null = null;
-      if (customer) {
-        const known = customers.get(customer.key) ?? findCustomer(customer.key, customer.name);
-        customers.set(customer.key, known);
-        customerId = await known;
+      const { party } = entry;
+      let partyId: string | null = null;
+      if (party) {
+        const known = parties.get(party.key) ?? findParty(party);
+        parties.set(party.key, known);
+        partyId = await known;
       }
       const reply = await call("POST", `${base}/journalentry?${VERSION}&requestid=${entry.key}`, {
         DocNumber: entry.number,
@@ -84,9 +88,12 @@ export function quickbooks(call: Call, realm: string): Books {
             AccountRef: {
               value: accountFor(mapping, line.account, ACCOUNTS[line.account].name),
             },
-            // QuickBooks refuses a receivable line without a customer.
-            ...(customerId && {
-              Entity: { Type: "Customer", EntityRef: { value: customerId } },
+            // QuickBooks refuses a receivable line without a customer, or a payable line without a vendor.
+            ...(partyId && {
+              Entity: {
+                Type: party?.kind === "vendor" ? "Vendor" : "Customer",
+                EntityRef: { value: partyId },
+              },
             }),
           },
         })),

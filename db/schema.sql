@@ -348,7 +348,7 @@ create table ledger_copies (
 create table sample_books (
   id bigint generated always as identity primary key,
   vendor text not null,
-  kind text not null check (kind in ('customer', 'entry')),
+  kind text not null check (kind in ('customer', 'vendor', 'entry')),
   key text not null,
   document jsonb not null,
   unique (vendor, kind, key)
@@ -399,12 +399,91 @@ create table exceptions (
   approved date not null
 );
 
+-- The companies that Harborline buys from.
+create table vendors (
+  id bigint generated always as identity primary key,
+  name text not null unique,
+  terms int not null check (terms >= 0),
+  -- The end of the bank account on file. A payment never goes to another one.
+  bank text not null,
+  prefix text not null,
+  format text not null check (format in ('electronic', 'pdf'))
+);
+
+create table vendor_orders (
+  number text primary key,
+  vendor_id bigint not null references vendors,
+  placed date not null,
+  -- The items, with quantity, price and account. They do not change.
+  lines jsonb not null,
+  total bigint not null check (total > 0),
+  status text not null check (status in ('waiting', 'approved', 'rejected')),
+  prepared_by int,
+  decided_by int
+);
+
+create table deliveries (
+  id bigint generated always as identity primary key,
+  order_number text not null references vendor_orders,
+  date date not null,
+  lines jsonb not null
+);
+
+-- One transfer to several suppliers. One role prepares it and another approves it.
+create table payment_runs (
+  number text primary key,
+  prepared date not null,
+  prepared_by int,
+  total bigint not null check (total > 0),
+  status text not null check (status in ('waiting', 'approved', 'rejected')),
+  decided date,
+  decided_by int,
+  check ((status = 'waiting') = (decided is null))
+);
+create unique index one_waiting_run on payment_runs (status) where status = 'waiting';
+
+create table bills (
+  id bigint generated always as identity primary key,
+  vendor_id bigint not null references vendors,
+  arrived date not null,
+  format text not null check (format in ('electronic', 'pdf')),
+  -- The bill as the supplier wrote it, and what was read from it.
+  document jsonb not null,
+  reading jsonb,
+  status text not null check (status in ('new', 'held', 'approved', 'paid', 'rejected')),
+  -- What an approval pays for, and how much.
+  number text,
+  order_number text references vendor_orders,
+  accepted jsonb,
+  amount bigint check (amount > 0),
+  decided_by int,
+  run_number text references payment_runs,
+  check (status = 'new' or reading is not null),
+  check ((status in ('approved', 'paid')) = (amount is not null)),
+  check ((amount is null) = (accepted is null)),
+  check (status <> 'paid' or run_number is not null)
+);
+-- The database also refuses to approve the same bill twice.
+create unique index one_payment_per_bill on bills (vendor_id, number)
+  where status in ('approved', 'paid');
+
+-- What the simulated suppliers will do. Each delivery plans its own bill.
+create table supplier_events (
+  id bigint generated always as identity primary key,
+  day date not null,
+  order_number text not null references vendor_orders,
+  plan jsonb not null,
+  done boolean not null default false
+);
+create index supplier_events_by_day on supplier_events (day) where not done;
+
 create table agent_runs (
   id uuid primary key default gen_random_uuid(),
     agent text not null,
   payment_id text references payments,
     order_id uuid references orders,
-  month date references periods,
+    month date references periods,
+  bill_id bigint references bills,
   status text not null check (status in ('running', 'proposed', 'passed to a person', 'failed')),
   -- An example is written by hand. No model is called for it.
   is_example boolean not null,
@@ -417,13 +496,14 @@ create table agent_runs (
   cost_micros bigint not null default 0,
   started_at timestamptz not null default now(),
     finished_at timestamptz,
-  check (num_nonnulls(payment_id, order_id, month) = 1)
+  check (num_nonnulls(payment_id, order_id, month, bill_id) = 1)
 );
 
 -- Only one run at a time can work on a payment.
 create unique index one_run_per_payment on agent_runs (payment_id) where status = 'running';
 create unique index one_run_per_order on agent_runs (order_id) where status = 'running';
 create unique index one_run_per_month on agent_runs (month) where status = 'running';
+create unique index one_run_per_bill on agent_runs (bill_id) where status = 'running';
 
 create table proposals (
   id uuid primary key default gen_random_uuid(),
@@ -529,7 +609,12 @@ do $$ begin
       company.planned_payments, company.usage_events, company.usage_months,
       company.invoice_drafts, company.day_checks to reconcile_web;
     grant update on company.orders, company.connections, company.closes, company.ledger_copies, company.adjustments, company.disputes, company.differences to reconcile_web;
-        grant update (status) on company.periods to reconcile_web;
+            grant update (status, decided_by) on company.vendor_orders to reconcile_web;
+    grant update (status, decided, decided_by) on company.payment_runs to reconcile_web;
+    grant update (reading, status, number, order_number, accepted, amount, decided_by, run_number)
+      on company.bills to reconcile_web;
+    grant update (done) on company.supplier_events to reconcile_web;
+    grant update (status) on company.periods to reconcile_web;
     grant update (customer_id, payout_id) on company.payments to reconcile_web;
     grant delete on company.planned_payments to reconcile_web;
   end if;

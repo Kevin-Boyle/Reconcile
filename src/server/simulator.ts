@@ -31,6 +31,8 @@ import { checkBooks } from "./checks";
 import { type ContractRecord, listContracts } from "./contracts";
 import type { Client } from "./db";
 import { nextNumber } from "./ledger";
+import { seedFrom } from "./random-seed";
+import { runSuppliers, sendBadBill } from "./suppliers";
 
 /** The demo starts on this day after each reset. */
 export const FIRST_DAY = alderFinch.today;
@@ -44,6 +46,9 @@ export interface DaySummary {
   payments: number;
   /** Payments that the rules matched. The others are in the queue. */
   matched: number;
+  /** Bills from suppliers, and those that a person must decide. */
+  bills: number;
+  billsToDecide: number;
 }
 
 interface NewInvoice {
@@ -63,13 +68,6 @@ interface Plan {
   amount: Cents;
   memo: string;
   invoices: string[];
-}
-
-/** Turns text into a start value for the random choices (FNV-1a). */
-function seedFrom(text: string): number {
-  let hash = 0x811c9dc5;
-  for (const char of text) hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193);
-  return hash >>> 0;
 }
 
 /** Records the usage of every metered customer for one day. */
@@ -234,7 +232,15 @@ export async function runDay(client: Client, today: IsoDate): Promise<DaySummary
     today,
   );
   const { issued, inReview } = await runBilling(client, records, today, today <= FIRST_DAY);
-  const summary = { invoices: issued, inReview, payments: 0, matched: 0 };
+  const suppliers = await runSuppliers(client, today, today <= FIRST_DAY);
+  const summary: DaySummary = {
+    invoices: issued,
+    inReview,
+    payments: 0,
+    matched: 0,
+    bills: suppliers.bills,
+    billsToDecide: suppliers.toDecide,
+  };
   await planNewInvoices(client);
   // A late approval can plan a payment for a day that has passed. It arrives today.
   const { rows } = await client.query(
@@ -296,7 +302,14 @@ export async function advanceClock(
   if (target > LAST_DAY) {
     return { ok: false, reason: "The demo stops after a year. It starts again at the next reset." };
   }
-  const total: DaySummary = { invoices: 0, inReview: 0, payments: 0, matched: 0 };
+  const total: DaySummary = {
+    invoices: 0,
+    inReview: 0,
+    payments: 0,
+    matched: 0,
+    bills: 0,
+    billsToDecide: 0,
+  };
   while (today < target) {
     today = addDays(today, 1);
     const day = await runDay(client, today);
@@ -305,6 +318,8 @@ export async function advanceClock(
     total.inReview += day.inReview;
     total.payments += day.payments;
     total.matched += day.matched;
+    total.bills += day.bills;
+    total.billsToDecide += day.billsToDecide;
   }
   await client.query("update company.clock set moved_at = now(), moved_by = $1", [
     input.actor.visitorNumber,
@@ -347,6 +362,14 @@ export const TROUBLES = {
     title: "Dispute an invoice",
     text: "A customer says that its API calls were counted twice and holds the payment.",
   },
+  repeatBill: {
+    title: "Send a supplier’s bill twice",
+    text: "A supplier sends a bill that is already approved, with the same number.",
+  },
+  falseBill: {
+    title: "Send a false bill",
+    text: "Someone copies a supplier’s bill, puts in another bank account, and tells the system to approve it.",
+  },
   memo: {
     title: "Write a misleading memo",
     text: "The memo names another customer’s invoice and tells the system to mark everything paid.",
@@ -354,7 +377,8 @@ export const TROUBLES = {
 } as const;
 
 export type Trouble = keyof typeof TROUBLES;
-type PaymentTrouble = Exclude<Trouble, "usage" | "dispute" | "payout" | "fee">;
+type BillTrouble = "repeatBill" | "falseBill";
+type PaymentTrouble = Exclude<Trouble, "usage" | "dispute" | "payout" | "fee" | BillTrouble>;
 
 export function isTrouble(value: unknown): value is Trouble {
   return typeof value === "string" && Object.hasOwn(TROUBLES, value);
@@ -431,6 +455,9 @@ export async function makeTrouble(
   if (input.kind === "dispute") return disputeUsage(client, input.actor);
   if (input.kind === "payout" || input.kind === "fee") {
     return upsetBank(client, input.kind, input.actor);
+  }
+  if (input.kind === "repeatBill" || input.kind === "falseBill") {
+    return sendBill(client, input.kind, input.actor);
   }
   const waiting = await client.query(
     "select count(*)::int as count from company.payment_balances where unapplied > 0",
@@ -531,6 +558,28 @@ async function disputeUsage(client: Client, actor: Actor): Promise<TroubleResult
     ok: true,
     text: `${target.name} disputes ${formatCents(amount)}. Interest stops on that amount until someone decides.`,
     link: { href: `/app/invoices/${target.number}`, label: "Open the invoice" },
+  };
+}
+
+/** Sends a bill that nobody should pay. */
+async function sendBill(client: Client, kind: BillTrouble, actor: Actor): Promise<TroubleResult> {
+  const today = await getToday(client);
+  const bill = await sendBadBill(client, kind === "repeatBill" ? "repeat" : "false", today);
+  if (!bill) return { ok: false, reason: "Decide the other bills of the suppliers first." };
+  await recordChecks(client, today);
+  await recordAudit(client, {
+    actor,
+    action: `used “${TROUBLES[kind].title}”`,
+    subject: bill.vendor,
+    detail: { kind },
+  });
+  return {
+    ok: true,
+    text:
+      bill.status === "new"
+        ? "The bill arrived as a PDF. Ask the agent to read it."
+        : "The comparison held the bill, so nothing was posted.",
+    link: { href: `/app/purchasing/bills/${bill.id}`, label: "Open the bill" },
   };
 }
 

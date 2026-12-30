@@ -29,6 +29,12 @@ const TABLES = [
   "connections",
   "mappings",
   "exceptions",
+  "vendors",
+  "vendor_orders",
+  "deliveries",
+  "payment_runs",
+  "bills",
+  "supplier_events",
 ];
 
 /** Builds the company once and keeps a copy, because a full build takes seconds. */
@@ -66,6 +72,10 @@ async function restore(client: Client): Promise<void> {
     "late_charges",
     "bank_lines",
     "exceptions",
+    "vendors",
+    "deliveries",
+    "bills",
+    "supplier_events",
   ]) {
     await client.query(
       `select setval(pg_get_serial_sequence('company.${table}', 'id'), max(id)) from company.${table}`,

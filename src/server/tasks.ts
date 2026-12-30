@@ -1,5 +1,6 @@
 import { alderFinch } from "@/demo/alder-finch";
 import { harrowVale } from "@/demo/crm-orders";
+import { OFFICE_SUPPLIER } from "@/demo/suppliers";
 import { decideDispute, listDisputes, openDispute } from "./adjustments";
 import { type Actor, type DecisionResult, lockCompany } from "./cash";
 import { getConnection, getMapping, readOrders, saveOrders, usesRealAccount } from "./crm";
@@ -13,6 +14,7 @@ const ROLE: Record<TaskKind, Role> = {
   credit: "controller",
   order: "account_owner",
   contract: "controller",
+  bill: "controller",
   close: "controller",
 };
 
@@ -25,6 +27,14 @@ export async function startTask(
   const role = ROLE[kind];
   if (kind === "transfer") return { role, href: `/app/payments/${alderFinch.bankLine}` };
   if (kind === "close") return { role, href: "/app/close" };
+  if (kind === "bill") {
+    const { rows } = await client.query(
+      `select b.id from company.bills b join company.vendors v on v.id = b.vendor_id
+       where v.name = $1 order by b.id limit 1`,
+      [OFFICE_SUPPLIER],
+    );
+    return rows[0] ? { role, href: `/app/purchasing/bills/${rows[0].id}` } : null;
+  }
   if (kind === "order") return { role, href: "/app/contracts/C-0308" };
   await lockCompany(client);
   if (kind === "contract") {
@@ -41,6 +51,16 @@ export async function isTransferDone(db: Db): Promise<boolean> {
     alderFinch.bankLine,
   ]);
   return rows[0]?.unapplied === 0;
+}
+
+/** Tells if another visitor decided the shared bill already. */
+export async function isBillDone(db: Db): Promise<boolean> {
+  const { rows } = await db.query(
+    `select b.status from company.bills b join company.vendors v on v.id = b.vendor_id
+     where v.name = $1 order by b.id limit 1`,
+    [OFFICE_SUPPLIER],
+  );
+  return rows[0] !== undefined && !["new", "held"].includes(rows[0].status);
 }
 
 /** Finds the sample order with unusual terms. It imports the sample orders if nobody did. */

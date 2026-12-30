@@ -1,4 +1,5 @@
 import type { Clause } from "@/core/contract-reading";
+import { type BillDocument, billText } from "@/core/purchasing";
 
 const WIDTH = 612;
 const HEIGHT = 792;
@@ -6,9 +7,15 @@ const MARGIN = 72;
 /** Helvetica at 11 points fits about this many letters on a line. */
 const LETTERS = 82;
 
-/** Makes a one-page PDF of a sample contract. It uses a font that every reader has. */
+interface PdfLine {
+  text: string;
+  bold?: boolean;
+  gap: number;
+}
+
+/** Makes a one-page PDF of a sample contract. */
 export function contractPdf(customer: string, clauses: readonly Clause[]): Buffer {
-  const lines: { text: string; bold?: boolean; gap: number }[] = [
+  const lines: PdfLine[] = [
     { text: "SOFTWARE SERVICES AGREEMENT", bold: true, gap: 0 },
     { text: `Between Harborline and ${customer}`, gap: 20 },
     { text: "This is a sample contract for a demo. Both companies are invented.", gap: 16 },
@@ -19,7 +26,25 @@ export function contractPdf(customer: string, clauses: readonly Clause[]): Buffe
     });
   }
   lines.push({ text: `Signed for Harborline and for ${customer}`, gap: 44 });
+  return makePdf(lines);
+}
 
+/** Makes a one-page PDF of a sample bill. */
+export function billPdf(bill: BillDocument): Buffer {
+  const lines: PdfLine[] = [
+    { text: bill.vendor.toUpperCase(), bold: true, gap: 0 },
+    { text: "This is a sample bill for a demo. Both companies are invented.", gap: 20 },
+  ];
+  for (const text of billText(bill)) {
+    wrap(text).forEach((part, i) => {
+      lines.push({ text: part, gap: i === 0 ? 26 : 15 });
+    });
+  }
+  return makePdf(lines);
+}
+
+/** Writes lines of text on one page. It uses a font that every reader has. */
+function makePdf(lines: readonly PdfLine[]): Buffer {
   let y = HEIGHT - MARGIN;
   const content = lines
     .map(({ bold, gap, text }) => {

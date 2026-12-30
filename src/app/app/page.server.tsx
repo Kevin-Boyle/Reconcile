@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { BillTag } from "@/components/app/bill-status";
 import { OrderTag, orderTask } from "@/components/app/order-status";
 import { TaskList } from "@/components/app/tasks";
 import { PageHeader, Panel, PanelTitle, RowHead, Table, Tag, Td, Th } from "@/components/ui";
@@ -13,10 +14,11 @@ import { listDrafts } from "@/server/billing";
 import { getClose } from "@/server/close";
 import { getPool } from "@/server/db";
 import { isWaiting, listOrders } from "@/server/orders";
+import { listBills, listPaymentRuns, listVendorOrders } from "@/server/purchasing";
 import { getActivity, getQueue } from "@/server/queue";
 import { isRole, ROLES } from "@/server/roles";
 import { FIRST_DAY } from "@/server/simulator";
-import { isTransferDone } from "@/server/tasks";
+import { isBillDone, isTransferDone } from "@/server/tasks";
 
 export const metadata: Metadata = { title: "Queue" };
 
@@ -24,26 +26,48 @@ export default async function QueuePage() {
   // Each page checks the sign-in itself. Next.js can send a page without its layout.
   await requireVisitor();
   const pool = getPool();
-  const [items, drafts, corrections, disputes, differences, activity, transferDone, all, next] =
-    await Promise.all([
-      getQueue(pool),
-      listDrafts(pool),
-      listWaitingAdjustments(pool),
-      listDisputes(pool),
-      listDifferences(pool, true),
-      getActivity(pool),
-      isTransferDone(pool),
-      listOrders(pool),
-      getClose(pool, addMonths(monthStart(FIRST_DAY), -1)),
-    ]);
+  const [
+    items,
+    drafts,
+    corrections,
+    disputes,
+    differences,
+    activity,
+    transferDone,
+    all,
+    next,
+    openBills,
+    runs,
+    allBuying,
+    billDone,
+  ] = await Promise.all([
+    getQueue(pool),
+    listDrafts(pool),
+    listWaitingAdjustments(pool),
+    listDisputes(pool),
+    listDifferences(pool, true),
+    getActivity(pool),
+    isTransferDone(pool),
+    listOrders(pool),
+    getClose(pool, addMonths(monthStart(FIRST_DAY), -1)),
+    listBills(pool, { open: true }),
+    listPaymentRuns(pool, true),
+    listVendorOrders(pool),
+    isBillDone(pool),
+  ]);
   const isJulyLocked = next?.status === "locked";
   const orders = all.filter(isWaiting);
+  const bills = openBills.filter((bill) => bill.status === "new" || bill.status === "held");
+  const buying = allBuying.filter((order) => order.status === "waiting");
   const count =
     items.length +
     drafts.length +
     corrections.length +
     disputes.length +
     differences.length +
+    bills.length +
+    runs.length +
+    buying.length +
     orders.length;
   return (
     <>
@@ -55,6 +79,7 @@ export default async function QueuePage() {
       <TaskList
         done={[
           ...(transferDone ? ["transfer" as const] : []),
+          ...(billDone ? ["bill" as const] : []),
           ...(isJulyLocked ? ["close" as const] : []),
         ]}
       />
@@ -134,6 +159,48 @@ export default async function QueuePage() {
                   </Td>
                   <Td className="hidden sm:table-cell">{formatDate(item.imported)}</Td>
                   <Td right>{item.order && formatCents(orderTotal(item.order))}</Td>
+                </tr>
+              ))}
+              {bills.map((bill) => (
+                <tr key={bill.id}>
+                  <RowHead>
+                    <Link href={`/app/purchasing/bills/${bill.id}`} className="font-medium">
+                      {bill.status === "new" ? "Read" : "Decide on"} a bill from {bill.vendor}
+                    </Link>
+                  </RowHead>
+                  <Td>
+                    <BillTag status={bill.status} />
+                  </Td>
+                  <Td className="hidden sm:table-cell">{formatDate(bill.arrived)}</Td>
+                  <Td right>{bill.reading && formatCents(bill.reading.total)}</Td>
+                </tr>
+              ))}
+              {runs.map((run) => (
+                <tr key={run.number}>
+                  <RowHead>
+                    <Link href="/app/purchasing" className="font-medium">
+                      Approve payment run {run.number}
+                    </Link>
+                  </RowHead>
+                  <Td>
+                    <Tag tone="warn">Waits for approval</Tag>
+                  </Td>
+                  <Td className="hidden sm:table-cell">{formatDate(run.prepared)}</Td>
+                  <Td right>{formatCents(run.total)}</Td>
+                </tr>
+              ))}
+              {buying.map((order) => (
+                <tr key={order.number}>
+                  <RowHead>
+                    <Link href={`/app/purchasing/orders/${order.number}`} className="font-medium">
+                      Approve order {order.number} with {order.vendor}
+                    </Link>
+                  </RowHead>
+                  <Td>
+                    <Tag tone="warn">Waits for approval</Tag>
+                  </Td>
+                  <Td className="hidden sm:table-cell">{formatDate(order.placed)}</Td>
+                  <Td right>{formatCents(order.total)}</Td>
                 </tr>
               ))}
               {differences.map((item) => (

@@ -23,7 +23,7 @@ function refuse(reply: Reply): never {
 
 /** Copies entries to NetSuite. */
 export function netsuite(call: Call): Books {
-  const customers = new Map<string, Promise<string>>();
+  const parties = new Map<string, Promise<string>>();
 
   /** Looks the record up by our key before it makes one, so a repeat finds the first. */
   const findOrMake = async (type: string, key: string, body: object): Promise<string> => {
@@ -51,19 +51,19 @@ export function netsuite(call: Call): Books {
     async send(entry, mapping) {
       if (!mapping.subsidiary) throw new RefusedEntry("The mapping names no company in NetSuite.");
       const subsidiary = { id: mapping.subsidiary };
-      // The accounts are checked first, so a refused entry makes no customer.
+      // The accounts are checked first, so a refused entry makes no other record.
       const lines = entry.lines.map((line) => ({
         account: { id: accountFor(mapping, line.account, ACCOUNTS[line.account].name) },
         ...(line.debit > 0 ? { debit: toDollars(line.debit) } : { credit: toDollars(line.credit) }),
         memo: line.note ?? entry.description,
       }));
-      const { customer } = entry;
+      const { party } = entry;
       let entity: { id: string } | null = null;
-      if (customer) {
+      if (party) {
         const known =
-          customers.get(customer.key) ??
-          findOrMake("customer", customer.key, { companyName: customer.name, subsidiary });
-        customers.set(customer.key, known);
+          parties.get(party.key) ??
+          findOrMake(party.kind, party.key, { companyName: party.name, subsidiary });
+        parties.set(party.key, known);
         entity = { id: await known };
       }
       return findOrMake("journalentry", entry.key, {

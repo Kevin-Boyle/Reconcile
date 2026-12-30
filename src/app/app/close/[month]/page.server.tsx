@@ -41,8 +41,8 @@ export default async function StatementsPage({ params }: { params: Promise<{ mon
               </Tag>
             }
           >
-            From the ledger. The month has no salaries, rent or suppliers, because purchasing is not
-            built yet.
+            From the ledger. The demo has no payroll and no taxes, so the income is higher than a
+            real company would show.
           </PageHeader>
         </div>
       </div>

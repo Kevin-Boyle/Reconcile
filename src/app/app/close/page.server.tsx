@@ -45,6 +45,12 @@ function listSteps(close: CloseState): Step[] {
       isDone: true,
     },
     {
+      name: "Accrue what suppliers delivered",
+      detail: `${formatCents(close.deliveries.amount)} from ${close.deliveries.suppliers} suppliers, not billed by the end of the month`,
+      owner: "System",
+      isDone: true,
+    },
+    {
       name: "Post the revenue",
       detail: `${formatCents(revenue.amount)} from ${revenue.contracts} contracts`,
       owner: "System",

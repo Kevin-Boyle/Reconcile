@@ -27,7 +27,8 @@ export interface CopyEntry {
   number: string;
   date: IsoDate;
   description: string;
-  customer: { key: string; name: string } | null;
+  /** The customer or the supplier that the entry is about. */
+  party: { kind: "customer" | "vendor"; key: string; name: string } | null;
   lines: { account: AccountKey; debit: Cents; credit: Cents; note: string | null }[];
 }
 
